@@ -61,7 +61,7 @@
     "engine/setup-guide.mjs": "afced4de5fa4af7bb7f4560fe455a9eb509907ac2ccb1017fb67e3062855cb86",
     "engine/state.mjs": "4166f72ba0c886bdaf796982a8542355885be68a91fafb95989710dc78ad9fbf",
     "engine/studio.mjs": "6c02f758290393463d14001e5b494828f1c3998cf3112c1bb4c887414622a841",
-    "engine/voice.mjs": "a9bfee13c2ffb0ee3857a21b2611511bfb73d95f2dc5a2ef8ddd9190abe822ea",
+    "engine/voice.mjs": "cc4575f54a59d86e3b44231d449a34a8d80378b9346bf9d81cc883849c0186ec",
     "loop.manifest.json": "340b33bb8b03c60ce4997b9182baa18435fc3d6716d660ea8d15ae466663abc0",
     "package.json": "b810300b5173d84fd5d80ed0c14f70c5bf3e7f145a45c015f127438b007e92c0",
     "prompts/architect.md": "51ed331812edfb4801fd60948293eb40f960a2735d949376d80488dc1c3724e4",

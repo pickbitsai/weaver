@@ -2,7 +2,7 @@
 // Copyright 2026 Mark Pickering and PICKBITS LLC. Part of PickBits Weaver.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { countWords, extractProse, loadScenes, manuscriptHash, sha256 } from "./manuscript.mjs";
 import { readerText } from "./prose.mjs";
 import { applyRulings } from "./rulings.mjs";
@@ -231,12 +231,48 @@ function speakerTag(text, span, characters) {
   return null;
 }
 
-export function attributeSpans(scene, characters) {
+function readSceneSpans(root, project, scene) {
+  const paths = [
+    join(root, "scene-docs", `${scene.id}.json`),
+    join(root, project.outline_scene_root || "outline/scenes", `${scene.id}.json`),
+    ...(scene.path ? [join(dirname(scene.path), "attribution.json")] : [])
+  ];
+  const path = paths.find((candidate) => existsSync(candidate));
+  if (!path) return [];
+  try {
+    const document = JSON.parse(readFileSync(path, "utf8"));
+    if ((!document?.sceneId || document.sceneId === scene.id) && Array.isArray(document?.spans)) {
+      return document.spans.filter((span) => Number.isSafeInteger(span?.paragraph) && span.paragraph > 0 &&
+        typeof span.text === "string" && typeof span.speaker === "string");
+    }
+  } catch {
+    // An unreadable optional document cannot supply a speaker.
+  }
+  return [];
+}
+
+function documentedSpeakers(spans, documentation) {
+  const speakers = new Map();
+  if (!documentation.length) return speakers;
+  const key = (span) => JSON.stringify([span.paragraph, span.text]);
+  const quotes = Map.groupBy(spans, key);
+  const entries = Map.groupBy(documentation, key);
+  for (const [location, documented] of entries) {
+    const live = quotes.get(location);
+    // Match repeats in order only when every copy in the paragraph is covered.
+    if (live?.length !== documented.length) continue;
+    live.forEach((span, index) => speakers.set(span, documented[index].speaker));
+  }
+  return speakers;
+}
+
+export function attributeSpans(scene, characters, documentation = []) {
   const paragraphs = scene.prose.split(/\n\s*\n/u).filter((paragraph) => paragraph.trim()).map((paragraph, index) => ({
     number: index + 1,
     text: readerText(paragraph)
   }));
   const spans = quoteSpans(paragraphs);
+  const documented = documentedSpeakers(spans, documentation);
   const byParagraph = new Map();
   for (const span of spans) {
     if (!byParagraph.has(span.paragraph)) byParagraph.set(span.paragraph, []);
@@ -249,9 +285,21 @@ export function attributeSpans(scene, characters) {
     const outside = outsideText(paragraph.text, paragraphSpans);
     const named = new Set(registryMatches(outside, characters).map((match) => match.id));
     for (const span of paragraphSpans) {
-      let speaker = span.continuation ? pendingSpeaker : speakerTag(paragraph.text, span, characters);
-      if (!span.continuation && !speaker && named.size === 1) speaker = [...named][0];
-      lines.push({ scene_id: scene.id, paragraph: paragraph.number, text: span.text, speaker, method: span.continuation ? "continuation" : speaker ? speakerTag(paragraph.text, span, characters) ? "tag" : "beat" : "unattributed" });
+      const recorded = documented.get(span);
+      let speaker, method;
+      if (recorded === "not-speech" || recorded?.startsWith("new:") ||
+        (recorded && characters.some((character) => character.id === recorded))) {
+        speaker = recorded === "not-speech" ? null : recorded;
+        method = "scene-doc";
+      } else if (span.continuation) {
+        speaker = pendingSpeaker;
+        method = "continuation";
+      } else {
+        const tagged = speakerTag(paragraph.text, span, characters);
+        speaker = tagged || (named.size === 1 ? [...named][0] : null);
+        method = tagged ? "tag" : speaker ? "beat" : "unattributed";
+      }
+      lines.push({ scene_id: scene.id, paragraph: paragraph.number, text: span.text, speaker, method });
       if (span.end === paragraph.text.length && !span.continuation) pendingSpeaker = speaker;
       else if (span.continuation && span.end === paragraph.text.length) pendingSpeaker = speaker;
       else pendingSpeaker = null;
@@ -399,7 +447,7 @@ export function buildVoiceProfiles(root, project) {
   const scenes = approved.scenes;
   const hash = approved.manuscript_sha256;
   const settings = voiceSettings(root);
-  const lines = scenes.flatMap((scene) => attributeSpans(scene, characters));
+  const lines = scenes.flatMap((scene) => attributeSpans(scene, characters, readSceneSpans(root, project, scene)));
   const directory = join(root, VOICES_ROOT);
   mkdirSync(directory, { recursive: true });
   const profiles = [];
@@ -644,7 +692,7 @@ export function runVoiceCheck(root, project, { sceneIds = null, pendingScenes = 
   const scenes = (proposedScenes || loadScenes(root, project)).filter((scene) => !sceneIds || sceneIds.map(String).includes(scene.id));
   const approved = approvedManuscript(root, project);
   const settings = voiceSettings(root);
-  const lines = scenes.flatMap((scene) => attributeSpans(scene, characters));
+  const lines = scenes.flatMap((scene) => attributeSpans(scene, characters, readSceneSpans(root, project, scene)));
   const records = loadProfiles(root, characters);
   const profiles = new Map(records.map(({ character, profile }) => [character.id, { character, profile }]));
   const staleProfiles = records.filter(({ profile }) => {
