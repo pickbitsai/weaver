@@ -24,6 +24,7 @@
       "properties": {
         "_source": { "type": "string" },
         "severity": { "enum": ["block", "warn"], "default": "warn" },
+        "gate": { "type": "boolean", "description": "Overrides the project's approval policy for findings from this entry." },
         "case_sensitive": { "type": "boolean", "default": false },
         "from": { "$ref": "#/$defs/position" },
         "to": { "$ref": "#/$defs/position" }

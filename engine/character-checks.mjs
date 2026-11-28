@@ -40,7 +40,7 @@ const fields = {
   arcStages: { character: "text", book: "book", from: "position", to: "position", voice: "text", note: "text",
     tooEarly: [{ pattern: "regex", belongsTo: "text" }] }
 };
-const optional = { _source: "string", severity: "severity", case_sensitive: "boolean", from: "position", to: "position" };
+const optional = { _source: "string", severity: "severity", gate: "boolean", case_sensitive: "boolean", from: "position", to: "position" };
 
 function compile(pattern, sensitive, { whole = false, global = false } = {}) {
   const source = whole ? `(?<!${WORD})(?:${pattern})(?!${WORD})` : pattern;
@@ -313,7 +313,7 @@ export function evaluateCharacterChecks(root, project, checks, scenes, selected,
     };
     const find = (pattern, text) => patternFor(pattern, false, false).exec(text);
     const matches = (pattern, text, whole) => text.matchAll(patternFor(pattern, whole, true));
-    const { _source, severity: configuredSeverity, ...conditions } = entry;
+    const { _source, severity: configuredSeverity, gate, ...conditions } = entry;
     const checkKey = sha256(JSON.stringify(conditions)).slice(0, 12);
     const occurrences = new Map();
     const emit = ({ paragraph, text }, message, match) => {
@@ -323,6 +323,7 @@ export function evaluateCharacterChecks(root, project, checks, scenes, selected,
       const excerpt = shortQuote(text, match);
       findings.push({
         kind: "rule", source: SOURCE, rule_id: id, severity, scene_id: paragraph.scene.id,
+        ...(gate === undefined ? {} : { gate }),
         chapter: paragraph.scene.chapter, paragraph: paragraph.number, excerpt,
         matched_text: match?.[0] ?? excerpt,
         ruling_key: `${id}:${index}:${checkKey}:${occurrence}`,

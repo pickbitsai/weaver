@@ -274,6 +274,20 @@ Run `weaver rules --root ./my-book` for a human report or add `--json` for a
 machine-readable result. Blocking findings fail `check` and prevent release;
 warnings are reported but do not fail the gate.
 
+For `approve` and proposal acceptance, set `approve_refuses_on` in
+`project.json` to the severities that should stop a chapter decision. It
+defaults to `["block"]`. Set `"gate": true` or `"gate": false` on a rule
+to override that setting for approval and acceptance. Weaver checks the full
+chapter, using the chosen edits for proposal acceptance. Fix the cited passage
+or record an active `allow` or `intended` ruling to clear a refusal.
+
+Any rule can set inclusive chapter bounds such as `"chapters": { "from": 16 }`.
+Either bound may be omitted. Set `"whole_word": true` on a phrase list,
+per-paragraph count, or per-word count to match complete words. For example,
+`I` matches `Said I.` and skips `I'm` and `Ivy`. `case_sensitive`
+controls case matching. By default phrase lists ignore case and counts
+match case.
+
 ## Character voice
 
 The character registry at `world-bible/characters.json` is the author's explicit
@@ -286,14 +300,21 @@ flag, for example:
 { "id": "brask", "name": "Brask", "aliases": ["the sergeant"], "pov": true }
 ```
 
-Dialogue attribution is deliberately conservative. A quoted span is attributed
-only by a nearby registry name or alias plus a supported speech verb, by an
-action beat naming exactly one registry character outside the quote, or by
-continuation from a previous paragraph that opened a quote. Names are whole
-words, aliases beginning with `the` are case-insensitive, and pronoun-only tags
-such as `she said` remain unattributed. Quotes whose speaker cannot be
-determined are excluded from profiles and checks. This is a deterministic
-heuristic, not a general-purpose dialogue parser.
+Voice profiles and checks use documented speakers when a scene document
+identifies the quoted span. Weaver looks for `scene-docs/<scene-id>.json`,
+then for a JSON file with the same name under `outline_scene_root` (default
+`outline/scenes`), then for `attribution.json` beside the scene. Entries in
+`spans` give the paragraph number, exact quoted text without the quotation
+marks, and speaker registry id. Weaver matches the paragraph and text, so a
+changed quote uses ordinary attribution until its entry is updated. Rebuild
+the profiles after updating scene documents.
+
+For uncovered quotes, Weaver looks for a nearby registry name or alias plus a
+supported speech verb, an action beat naming exactly one registry character
+outside the quote, or continuation from a previous paragraph that opened a
+quote. Names are whole words, aliases beginning with `the` are
+case-insensitive, and pronoun-only tags such as `she said` remain unattributed.
+Quotes whose speaker cannot be determined are excluded from profiles and checks.
 
 Build profiles from all attributed reader text with:
 

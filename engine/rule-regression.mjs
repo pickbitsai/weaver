@@ -14,16 +14,16 @@ function measurementChange(rule, before, after) {
   return detail;
 }
 
-export function blockingRuleRegression(rules, before, after) {
-  for (const rule of rules.filter((rule) => rule.severity === "block")) {
-    const previous = before.findings.filter((finding) => finding.rule_id === rule.id && finding.severity === "block");
-    const proposed = after.findings.filter((finding) => finding.rule_id === rule.id && finding.severity === "block");
+export function blockingRuleRegression(rules, before, after, isBlocking = (finding) => finding.severity === "block") {
+  for (const rule of rules) {
+    const previous = before.findings.filter((finding) => finding.rule_id === rule.id && isBlocking(finding));
+    const proposed = after.findings.filter((finding) => finding.rule_id === rule.id && isBlocking(finding));
     if (!proposed.length) continue;
     // Rank measured units by severity so inserting a paragraph cannot turn an
     // unchanged finding into a regression just by moving its paragraph number.
     // Compare each rank, not just the maximum or total. Findings come first:
     // a short paragraph below min_sentences must not mask a worsening finding.
-    const measurements = (result) => result.measurements.filter((item) => item.rule_id === rule.id)
+    const measurements = (result) => result.measurements.filter((item) => item.rule_id === rule.id && isBlocking(item))
       .sort((a, b) => Number(b.exceeded) - Number(a.exceeded) || b.value - a.value);
     const oldMeasurements = measurements(before);
     const newMeasurements = measurements(after).filter((item) => item.exceeded);

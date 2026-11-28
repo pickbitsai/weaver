@@ -10,6 +10,8 @@ import test from "node:test";
 import { attributeDialogue, buildVoiceProfiles, runVoiceCheck } from "../engine/voice.mjs";
 import { loadCharacters } from "../engine/characters.mjs";
 import { readProject } from "../engine/project.mjs";
+import { loadScenes, sha256 } from "../engine/manuscript.mjs";
+import { reviewParagraphs } from "../engine/review.mjs";
 import { runHook } from "../engine/hooks.mjs";
 
 const ROOT = resolve(".");
@@ -97,6 +99,32 @@ test("dialogue attribution covers tags, beats, continuation, and pronoun limits"
   ].join("\n\n") }, characters);
   assert.deepEqual(lines.map((line) => line.method), ["tag", "tag", "beat", "tag", "continuation", "unattributed"]);
   assert.equal(lines.at(-1).speaker, null);
+});
+
+test("voice checks use documented speakers and fall back for uncovered quotes", (t) => {
+  const root = voiceBook();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const project = readProject(root);
+  buildVoiceProfiles(root, project);
+  const quote = "I can't carry every crate through the cellar because the stairs are narrow and the boards bend beneath each step and the cart will stay outside by the shed until we finish moving the smaller boxes to the shelves along the back wall.";
+  const path = writeScene(root, 3, 1, "Brask", `Brask looked up. "${quote}"\n\nLady Veyra looked up. "${quote}"`);
+  const scene = loadScenes(root, project).find((item) => item.id === "3-1");
+  assert.equal(attributeDialogue(scene, loadCharacters(root).characters)[0].speaker, "brask");
+  const check = () => runVoiceCheck(root, project, { sceneIds: ["3-1"] }).findings;
+  assert.deepEqual(check().map((finding) => finding.paragraph), [2]);
+  const directory = join(root, "scene-docs");
+  mkdirSync(directory);
+  const document = {
+    sceneId: "3-1", source_sha256: sha256(reviewParagraphs(scene).map((paragraph) => paragraph.text).join("\n\n")),
+    spans: [{ paragraph: 1, text: quote, speaker: "lady-veyra" }]
+  };
+  writeFileSync(join(directory, "3-1.json"), JSON.stringify(document));
+  const findings = check();
+  assert.deepEqual(findings.map((finding) => [finding.paragraph, finding.speaker]), [[1, "Lady Veyra"], [2, "Lady Veyra"]]);
+  assert.match(findings[0].reasons.join(), /has 1 contraction/u);
+  assert.deepEqual(check()[1], findings[1]);
+  writeFileSync(path, readFileSync(path, "utf8").replace("every crate", "each crate"));
+  assert.deepEqual(check().map((finding) => finding.paragraph), [2]);
 });
 
 test("profiles and checks are deterministic, evidentiary, stale-aware, and advisory", () => {

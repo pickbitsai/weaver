@@ -11,7 +11,7 @@ import { collectFindings } from "../engine/findings.mjs";
 import { initializeProject } from "../engine/init.mjs";
 import { readProject } from "../engine/project.mjs";
 import { acceptProposal, buildRepairPacket, readProposal, repairInputs, submitRepairPacket } from "../engine/repair.mjs";
-import { runRules } from "../engine/rules.mjs";
+import { runRules, runRulesForScene } from "../engine/rules.mjs";
 import { saveRuling } from "../engine/rulings.mjs";
 import { git } from "./helpers/book.mjs";
 import { authorEnv } from "./helpers/env.mjs";
@@ -150,18 +150,19 @@ test("planted hit disappears when its check is disabled", (t) => {
 
 test("doctor identifies malformed regex, missing fields and unknown check types", (t) => {
   const { root } = fixture(t, { voice: [{ name: "Mira", markers: [{ name: "reed", pattern: "(" }], kind: "tic" }],
-    registerShift: [{ speaker: "Mira" }], mystery: [] }, [{ prose: "A gate shuts." }], { commit: true });
+    registerShift: [{ speaker: "Mira", gate: "false" }], mystery: [] }, [{ prose: "A gate shuts." }], { commit: true });
   const result = cli(root, "doctor", "--json");
   const report = JSON.parse(result.stdout);
   const finding = report.blocking.find(({ id }) => id === "character-checks");
   assert.equal(result.status, 1);
   assert.match(finding.problem, /voice\[0\]\.markers\[0\]\.pattern has an invalid regex/u);
   assert.match(finding.problem, /registerShift\[0\]\.listener/u);
+  assert.match(finding.problem, /registerShift\[0\]\.gate/u);
   assert.match(finding.problem, /unknown check type mystery/u);
 });
 
 test("rules CLI, repair targeting and acceptance share character findings", async (t) => {
-  const checks = { dialectSubstitution: [{ speakers: ["Mira"], wrong: "reckon", right: "think" }] };
+  const checks = { dialectSubstitution: [{ speakers: ["Mira"], wrong: "reckon", right: "think", gate: true }] };
   const before = speak("I reckon.");
   const after = speak("I think.");
   const { root, project } = fixture(t, checks, [{ prose: before }], { commit: true });
@@ -204,5 +205,81 @@ test("removing a chapter tic in a later scene blocks approval at the first line"
     kind: "tic", severity: "block" }] }, [{ prose: speak("Ready.") }, { scene: 2, prose: speak("Reed.") }], { commit: true });
   assert.deepEqual(runRules(root, project).findings, []);
   writeFileSync(paths[1], readFileSync(paths[1], "utf8").replace("Reed", "Wait"));
-  assert.throws(() => approveChapter(root, project, 1), /1-1: character-checks\/voice/u);
+  assert.throws(() => approveChapter(root, project, 1), /character-checks\/voice, scene 1-1 paragraph 1/u);
+});
+
+for (const { label, severities, gate, intended, refused } of [
+  { label: "the default project treats warnings as advisory" },
+  { label: "the project can gate warnings", severities: ["block", "warn"], refused: true },
+  { label: "gate false overrides the project", severities: ["block", "warn"], gate: false },
+  { label: "an intended ruling clears a gated warning", severities: ["block", "warn"], intended: true }
+]) {
+  test(`character-check approval and proposal acceptance: ${label}`, async (t) => {
+    const checks = {
+      voice: [{ name: "Mira", markers: [{ name: "reed", pattern: "reed" }], kind: "tic", ...(gate === undefined ? {} : { gate }) }],
+      dialectSubstitution: [
+        { speakers: ["Mira"], wrong: "slip", right: "fall", gate: true },
+        { speakers: ["Mira"], wrong: "fall", right: "tumble", severity: "block", gate: false }
+      ]
+    };
+    const warningLine = speak("Ready.");
+    const before = speak("I slip.");
+    const after = speak("I fall.");
+    const setup = () => {
+      const book = fixture(t, checks, [{ prose: warningLine }, { scene: 2, prose: before }], { commit: true });
+      const { root, project } = book;
+      if (severities) project.approve_refuses_on = severities;
+      const finding = runRules(root, project).findings.find(({ unit }) => unit === "chapter");
+      assert.equal(finding.severity, "warn");
+      assert.equal(finding.gate, gate);
+      if (intended) saveRuling(root, project, finding, "intended");
+      return { ...book, finding };
+    };
+    const verify = (action, finding) => {
+      if (!refused) {
+        assert.ok(action().id);
+        return;
+      }
+      assert.throws(action, (error) => {
+        assert.ok(error.message.includes(`${finding.id} ${finding.rule_id}, scene 1-1 paragraph 1: ${finding.message}`));
+        assert.match(error.message, /an allow or intended ruling/u);
+        return true;
+      });
+    };
+
+    const approval = setup();
+    writeFileSync(approval.paths[1], sceneText(after));
+    verify(() => approveChapter(approval.root, approval.project, 1), approval.finding);
+
+    const { root, project, paths, finding } = setup();
+    const inputs = repairInputs(root, project, 1);
+    const packet = buildRepairPacket(root, project, 1, { inputs });
+    const target = inputs.findings.find(({ scene_id }) => scene_id === "1-2");
+    const answer = { edits: [{ scene_id: "1-2", paragraph: 1, finding_ids: [target.id], before, after, reason: "Use the preferred word." }],
+      declined: inputs.findings.filter(({ id }) => id !== target.id).map(({ id }) => ({ finding_id: id, reason: "Keep the first line." })) };
+    const submission = await submitRepairPacket(root, project, packet, "```json\n" + JSON.stringify(answer) + "\n```");
+    assert.equal(submission.ok, true, JSON.stringify(submission.errors));
+    verify(() => acceptProposal(root, project, 1), finding);
+    assert.ok(readFileSync(paths[1], "utf8").includes(refused ? before : after));
+  });
+}
+
+test("character checks prefer the documented speaker within their configured chapter range", (t) => {
+  const prose = speak("I reckon.", "Neri");
+  const { root, project, paths } = fixture(t, {
+    dialectSubstitution: [{ speakers: ["Mira"], wrong: "reckon", right: "think", from: "b01c02", to: 2 }]
+  }, [chapter(1, prose), chapter(2, prose), chapter(3, prose)]);
+  assert.deepEqual(runRules(root, project).findings, []);
+  const docs = join(root, "scene-docs");
+  mkdirSync(docs);
+  for (const chapter of [1, 2, 3]) {
+    const sceneId = `${chapter}-1`;
+    const path = chapter === 2 ? join(dirname(paths[1]), "attribution.json") : join(docs, `${sceneId}.json`);
+    writeFileSync(path, JSON.stringify({
+      sceneId, spans: [{ paragraph: 1, text: "I reckon.", speaker: "mira" }]
+    }));
+  }
+  assert.deepEqual(runRules(root, project).findings.map(({ scene_id }) => scene_id), ["2-1"]);
+  const preview = runRulesForScene(root, project, "2-1", sceneText(prose), { path: paths[1] });
+  assert.deepEqual(preview.findings.map(({ scene_id }) => scene_id), ["2-1"]);
 });

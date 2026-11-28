@@ -29,6 +29,7 @@
     "release_root": { "type": "string", "minLength": 1 },
     "reader_state_path": { "type": "string", "minLength": 1 },
     "outline_scene_root": { "type": "string", "minLength": 1 },
+    "approve_refuses_on": { "type": "array", "items": { "enum": ["block", "warn"] }, "default": ["block"] },
     "require_current_state_for_release": { "type": "boolean" },
     "hosts": { "type": "array", "items": { "enum": ["claude", "codex"] }, "uniqueItems": true, "default": ["claude", "codex"] },
     "host": {

@@ -159,7 +159,8 @@ lists the fields. This example configures a word substitution.
 ```
 
 Use names or IDs from `world-bible/characters.json` to identify characters.
-Weaver uses its speaker attribution for quoted lines and the scene's
+For quoted lines Weaver prefers matching scene documentation, then uses its
+usual speaker attribution. For narration it uses the scene's
 `**POV:**` header for narration. A scene with no POV skips narration checks.
 Names in the prose match whole words with exact capitalization. For checks
 that depend on who is present, names in the prose or a comma-separated
@@ -188,8 +189,12 @@ for other books do not match.
 
 Findings appear in `weaver rules`, the findings list, and repair packets.
 Each entry can add an author note in `_source`, shown in its findings.
-Severity defaults to `warn`. Use `"severity": "block"` when a check should
-stop approval or repair acceptance. Authors can rule on either severity.
+Severity defaults to `warn`. An entry's optional `gate` setting controls
+chapter approval and proposal acceptance. Set it to `true` to require a fix
+or an author ruling, or `false` to keep the finding advisory. When omitted,
+the project's `approve_refuses_on` list determines which severities gate.
+That list defaults to `["block"]`. An active `allow` or `intended` ruling
+clears the gate for the finding.
 Run `weaver doctor` to locate invalid entries.
 
 Run `weaver voices check --scene <scene-id> --root ./my-book` while revising a

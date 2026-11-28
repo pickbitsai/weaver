@@ -181,8 +181,8 @@ function preHook(payload, decide, compareRules) {
     const current = readFileSync(scene.absolute, "utf8");
     const proposed = proposedSceneText(payload, current);
     if (proposed === null) return null;
-    const before = runRulesForScene(scene.cwd, scene.project, scene.sceneId, current);
-    const after = runRulesForScene(scene.cwd, scene.project, scene.sceneId, proposed);
+    const before = runRulesForScene(scene.cwd, scene.project, scene.sceneId, current, { path: scene.absolute });
+    const after = runRulesForScene(scene.cwd, scene.project, scene.sceneId, proposed, { path: scene.absolute });
     const reason = compareRules(after.rules, before, after);
     if (reason) return deny(reason);
   }

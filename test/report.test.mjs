@@ -800,7 +800,7 @@ test("AI hosts save reports outside the book without changing its history", (t) 
 });
 
 test("Undo still works after sharing and removes approval progress", (t) => {
-  const { root, paths } = makeBook(t), out = join(temporary(t), "r.html");
+  const { root, paths } = makeBook(t, { severity: "warn" }), out = join(temporary(t), "r.html");
   writeFileSync(paths[1], readFileSync(paths[1], "utf8").replace("narrow bridge", "old stone bridge"));
   approveChapter(root, readProject(root), 1);
   assert.deepEqual(collectReportData(root).progress.approved, [1]);
