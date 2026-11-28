@@ -1,0 +1,155 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/pickbitsai/weaver/main/contracts/character-checks.schema.json",
+  "title": "Weaver character checks",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "voice": {"type":"array","items":{"allOf":[{"$ref":"#/$defs/entry"},{"$ref":"#/$defs/voice"}]}},
+    "dialectSubstitution": {"type":"array","items":{"allOf":[{"$ref":"#/$defs/entry"},{"$ref":"#/$defs/dialectSubstitution"}]}},
+    "stutterMechanism": {"type":"array","items":{"allOf":[{"$ref":"#/$defs/entry"},{"$ref":"#/$defs/stutterMechanism"}]}},
+    "clippedVoice": {"type":"array","items":{"allOf":[{"$ref":"#/$defs/entry"},{"$ref":"#/$defs/clippedVoice"}]}},
+    "registerShift": {"type":"array","items":{"allOf":[{"$ref":"#/$defs/entry"},{"$ref":"#/$defs/registerShift"}]}},
+    "titleAsAddress": {"type":"array","items":{"allOf":[{"$ref":"#/$defs/entry"},{"$ref":"#/$defs/titleAsAddress"}]}},
+    "mechanicContradiction": {"type":"array","items":{"allOf":[{"$ref":"#/$defs/entry"},{"$ref":"#/$defs/mechanicContradiction"}]}},
+    "secretStated": {"type":"array","items":{"allOf":[{"$ref":"#/$defs/entry"},{"$ref":"#/$defs/secretStated"}]}},
+    "unwantedDesire": {"type":"array","items":{"allOf":[{"$ref":"#/$defs/entry"},{"$ref":"#/$defs/unwantedDesire"}]}},
+    "ticRepetition": {"type":"array","items":{"allOf":[{"$ref":"#/$defs/entry"},{"$ref":"#/$defs/ticRepetition"}]}},
+    "loreViolation": {"type":"array","items":{"allOf":[{"$ref":"#/$defs/entry"},{"$ref":"#/$defs/loreViolation"}]}},
+    "arcStages": {"type":"array","items":{"allOf":[{"$ref":"#/$defs/entry"},{"$ref":"#/$defs/arcStages"}]}}
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "properties": {
+        "_source": { "type": "string" },
+        "severity": { "enum": ["block", "warn"], "default": "warn" },
+        "case_sensitive": { "type": "boolean", "default": false },
+        "from": { "$ref": "#/$defs/position" },
+        "to": { "$ref": "#/$defs/position" }
+      }
+    },
+    "text": {"type":"string","pattern":"\\S"},
+    "regex": {"$ref":"#/$defs/text","description":"JavaScript regular expression source. Weaver validates it when loading the file."},
+    "count": {"type":"integer","minimum":0,"maximum":9007199254740991},
+    "positive": {"type":"integer","minimum":1,"maximum":9007199254740991},
+    "position": {"oneOf":[{"$ref":"#/$defs/positive"},{"type":"string","pattern":"^b0*[1-9][0-9]*c0*[1-9][0-9]*$"}]},
+    "kind": {"enum":["tic","beat"]},
+    "names": {"type":"array","items":{"$ref":"#/$defs/text"}},
+    "patterns": {"type":"array","items":{"$ref":"#/$defs/regex"}},
+    "markers": {"type":"array","items":{"$ref":"#/$defs/marker"}},
+    "stagePatterns": {"type":"array","items":{"$ref":"#/$defs/stagePattern"}},
+    "marker": {"type":"object","required":["name","pattern"],"properties":{"name":{"$ref":"#/$defs/text"},"pattern":{"$ref":"#/$defs/regex"}}},
+    "stagePattern": {"type":"object","required":["pattern","belongsTo"],"properties":{"pattern":{"$ref":"#/$defs/regex"},"belongsTo":{"$ref":"#/$defs/text"}}},
+    "voice": {
+      "type": "object",
+      "required": ["name","markers","kind"],
+      "properties": {
+        "name": {"$ref":"#/$defs/text"},
+        "markers": {"$ref":"#/$defs/markers"},
+        "kind": {"$ref":"#/$defs/kind"}
+      }
+    },
+    "dialectSubstitution": {
+      "type": "object",
+      "required": ["speakers","wrong","right"],
+      "properties": {
+        "speakers": {"$ref":"#/$defs/names"},
+        "wrong": {"$ref":"#/$defs/regex"},
+        "right": {"$ref":"#/$defs/text"}
+      }
+    },
+    "stutterMechanism": {
+      "type": "object",
+      "required": ["character"],
+      "properties": {
+        "character": {"$ref":"#/$defs/text"}
+      }
+    },
+    "clippedVoice": {
+      "type": "object",
+      "required": ["character"],
+      "properties": {
+        "character": {"$ref":"#/$defs/text"}
+      }
+    },
+    "registerShift": {
+      "type": "object",
+      "required": ["speaker","listener","maxWords"],
+      "properties": {
+        "speaker": {"$ref":"#/$defs/text"},
+        "listener": {"$ref":"#/$defs/text"},
+        "maxWords": {"$ref":"#/$defs/count"}
+      }
+    },
+    "titleAsAddress": {
+      "type": "object",
+      "required": ["character","title","from"],
+      "properties": {
+        "character": {"$ref":"#/$defs/text"},
+        "title": {"$ref":"#/$defs/regex"},
+        "from": {"$ref":"#/$defs/position"}
+      }
+    },
+    "mechanicContradiction": {
+      "type": "object",
+      "required": ["character","mechanic","banned"],
+      "properties": {
+        "character": {"$ref":"#/$defs/text"},
+        "mechanic": {"$ref":"#/$defs/regex"},
+        "banned": {"$ref":"#/$defs/patterns"}
+      }
+    },
+    "secretStated": {
+      "type": "object",
+      "required": ["character","subjects","claims","firstPerson"],
+      "properties": {
+        "character": {"$ref":"#/$defs/text"},
+        "subjects": {"$ref":"#/$defs/names"},
+        "claims": {"$ref":"#/$defs/patterns"},
+        "firstPerson": {"$ref":"#/$defs/patterns"}
+      }
+    },
+    "unwantedDesire": {
+      "type": "object",
+      "required": ["character","permitted","desire"],
+      "properties": {
+        "character": {"$ref":"#/$defs/text"},
+        "permitted": {"$ref":"#/$defs/names"},
+        "desire": {"$ref":"#/$defs/patterns"}
+      }
+    },
+    "ticRepetition": {
+      "type": "object",
+      "required": ["character","filler","tell","limit"],
+      "properties": {
+        "character": {"$ref":"#/$defs/text"},
+        "filler": {"$ref":"#/$defs/regex"},
+        "tell": {"$ref":"#/$defs/regex"},
+        "limit": {"$ref":"#/$defs/count"}
+      }
+    },
+    "loreViolation": {
+      "type": "object",
+      "required": ["subjects","pattern","note"],
+      "properties": {
+        "subjects": {"$ref":"#/$defs/names"},
+        "pattern": {"$ref":"#/$defs/regex"},
+        "note": {"$ref":"#/$defs/text"}
+      }
+    },
+    "arcStages": {
+      "type": "object",
+      "required": ["character","book","from","to","voice","note","tooEarly"],
+      "properties": {
+        "character": {"$ref":"#/$defs/text"},
+        "book": {"$ref":"#/$defs/positive"},
+        "from": {"$ref":"#/$defs/position"},
+        "to": {"$ref":"#/$defs/position"},
+        "voice": {"$ref":"#/$defs/text"},
+        "note": {"$ref":"#/$defs/text"},
+        "tooEarly": {"$ref":"#/$defs/stagePatterns"}
+      }
+    }
+  }
+}

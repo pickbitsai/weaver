@@ -138,6 +138,60 @@ Run `weaver rules --root ./my-book` during drafting or repair to inspect style
 findings directly. A blocking style finding makes `check` fail; warnings remain
 visible without failing the gate.
 
+### Per-character checks
+
+Add `quality/character-checks.json` beside `quality/rules.json`. Its keys are
+check types and each value is an array of entries. Omit an unused type or give
+it an empty array. The [schema](../contracts/character-checks.schema.json)
+lists the fields. This example configures a word substitution.
+
+```json
+{
+  "dialectSubstitution": [
+    {
+      "speakers": ["example-character"],
+      "wrong": "reckon",
+      "right": "think",
+      "_source": "Use the same wording in this character's speech and narration."
+    }
+  ]
+}
+```
+
+Use names or IDs from `world-bible/characters.json` to identify characters.
+Weaver uses its speaker attribution for quoted lines and the scene's
+`**POV:**` header for narration. A scene with no POV skips narration checks.
+Names in the prose match whole words with exact capitalization. For checks
+that depend on who is present, names in the prose or a comma-separated
+`Present:` line in the scene outline can establish presence.
+
+Pattern fields take JavaScript regex source strings, with case ignored by
+default. Set `"case_sensitive": true` to match case. Optional `from` and `to`
+limits include both endpoints. Use a chapter number or a position such as
+`"b01c03"` for book 1, chapter 3. Weaver checks a single book, so positions
+for other books do not match.
+
+| Type | What it checks |
+| --- | --- |
+| `voice` | At least one listed marker appears in the character's lines or narration, per chapter for a `tic` or per scene for a `beat`. |
+| `dialectSubstitution` | Suggests `right` for each whole-word match of `wrong` in the listed characters' lines and narration. |
+| `stutterMechanism` | Within-word repeats use a hyphen and whole-word repeats use an em dash in the character's speech. |
+| `clippedVoice` | Flags figurative phrases such as “like a” and “as if” in the character's speech. |
+| `registerShift` | Limits words in a line addressed to a named listener or spoken immediately after them, when both characters are present. |
+| `titleAsAddress` | Flags a title used in direct address from the specified chapter onward when the character is present. |
+| `mechanicContradiction` | Flags a paragraph that puts the mechanic and a banned pattern together in the character's narration or when the character is named. |
+| `secretStated` | Flags listed claims when the character is named or their narration mentions a subject. Also checks first-person patterns in their narration. |
+| `unwantedDesire` | Flags desire when a named character is paired with an unpermitted character, or when their narration expresses desire without a permitted name. |
+| `ticRepetition` | Limits filler lines and tell paragraphs independently in each scene. |
+| `loreViolation` | Flags a paragraph that names a listed subject and matches a pattern, using the entry's note in the finding. |
+| `arcStages` | Flags patterns that belong to a later stage in the specified book and chapter range, with the expected stage voice in the finding. |
+
+Findings appear in `weaver rules`, the findings list, and repair packets.
+Each entry can add an author note in `_source`, shown in its findings.
+Severity defaults to `warn`. Use `"severity": "block"` when a check should
+stop approval or repair acceptance. Authors can rule on either severity.
+Run `weaver doctor` to locate invalid entries.
+
 Run `weaver voices check --scene <scene-id> --root ./my-book` while revising a
 scene, or use `--pending` to inspect changed dialogue only. Voice findings show
 the evidence lines that informed the warning and never block `check`, `approve`,

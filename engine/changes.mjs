@@ -8,6 +8,7 @@ import { runRules } from "./rules.mjs";
 import { GENERATOR } from "./identity.mjs";
 import { buildVoiceProfiles, runVoiceCheck } from "./voice.mjs";
 import { backupAfterCommit } from "./backup.mjs";
+import { loadCharacterChecks } from "./character-checks.mjs";
 
 const SCENE_PATH = /^chapter-(\d+)\/scene-(\d+)\/scene\.md$/u;
 
@@ -108,9 +109,17 @@ export function pendingChanges(root, project) {
 function chapterFindings(root, project, pending) {
   if (!pending.scenes.length) return new Map();
   const available = pending.scenes.filter((scene) => !scene.deleted).map((scene) => scene.id);
-  if (!available.length) return new Map();
-  const result = runRules(root, project, { sceneIds: available });
-  const voice = runVoiceCheck(root, project, { sceneIds: available });
+  const characterChapters = [...new Set(pending.scenes.map(({ chapter }) => chapter))];
+  const hasTics = !available.length && loadCharacterChecks(root).some(({ type, entry }) => type === "voice" && entry.kind === "tic");
+  if (!available.length && !hasTics) return new Map();
+  let result;
+  try {
+    result = runRules(root, project, { sceneIds: available, characterChapters });
+  } catch (error) {
+    if (!available.length && error.message === "no canonical scenes found") return new Map();
+    throw error;
+  }
+  const voice = available.length ? runVoiceCheck(root, project, { sceneIds: available }) : { findings: [] };
   const byScene = new Map();
   byScene.allowed_blocking = result.allowed_blocking;
   for (const finding of result.findings) {
@@ -139,7 +148,9 @@ export function describePendingChanges(root, project) {
       words_delta: scene.delta,
       findings: findings.get(scene.id) || []
     }));
-    const allFindings = changed.flatMap((scene) => scene.findings);
+    const chapterFindings = [...findings.values()].flat().filter((finding) => finding.unit === "chapter" &&
+      finding.chapter === chapter && !scenes.some(({ id }) => id === finding.scene_id));
+    const allFindings = [...changed.flatMap((scene) => scene.findings), ...chapterFindings];
     const added = changed.reduce((sum, scene) => sum + Math.max(scene.words_delta, 0), 0);
     const removed = changed.reduce((sum, scene) => sum + Math.max(-scene.words_delta, 0), 0);
     return {
@@ -152,7 +163,8 @@ export function describePendingChanges(root, project) {
       blocking: allFindings.filter((finding) => finding.severity === "block").length,
       warnings: allFindings.filter((finding) => finding.severity === "warn").length,
       voice_warnings: allFindings.filter((finding) => finding.type === "voice").length,
-      scenes: changed
+      scenes: changed,
+      ...(chapterFindings.length ? { chapter_findings: chapterFindings } : {})
     };
   });
   return { pending: chapters.length > 0, chapters, files: pending.files };
@@ -214,7 +226,7 @@ export function approveChapter(root, project, chapter = null, note = "", { subje
   if (!Number.isInteger(selectedChapter) || !chapters.includes(selectedChapter)) throw new Error(`${formatChapter(chapter)} has no scene changes waiting for approval.`);
   const selected = pending.chapters.find((entry) => entry.chapter === selectedChapter).scenes;
   const selectedFindings = chapterFindings(root, project, { ...pending, scenes: selected });
-  const blocking = selected.flatMap((scene) => selectedFindings.get(scene.id) || []).filter((finding) => finding.severity === "block");
+  const blocking = [...selectedFindings.values()].flat().filter((finding) => finding.severity === "block");
   if (blocking.length) {
     const lines = blocking.map((finding) => `${finding.scene_id}: ${finding.rule_id} (paragraph ${finding.paragraph}): ${finding.message}`);
     throw new Error(`Approval stopped because Chapter ${selectedChapter} has blocking style findings:\n- ${lines.join("\n- ")}`);

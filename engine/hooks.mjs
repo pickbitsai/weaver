@@ -183,7 +183,7 @@ function preHook(payload, decide, compareRules) {
     if (proposed === null) return null;
     const before = runRulesForScene(scene.cwd, scene.project, scene.sceneId, current);
     const after = runRulesForScene(scene.cwd, scene.project, scene.sceneId, proposed);
-    const reason = compareRules(rules, before, after);
+    const reason = compareRules(after.rules, before, after);
     if (reason) return deny(reason);
   }
   const editorialPath = join(scene.cwd, "quality", "editorial-rules.md");

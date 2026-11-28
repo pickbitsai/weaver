@@ -13,6 +13,7 @@ import { hostAvailable } from "./host.mjs";
 import { reviewerWarnings } from "./reviewers.mjs";
 import { compareBookSettings, dirtyGuardedConfig, unapprovedHistory, WEAVER_DENY_RULES } from "./guard.mjs";
 import { backupDoctorCheck } from "./backup.mjs";
+import { loadCharacterChecks } from "./character-checks.mjs";
 
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -320,6 +321,17 @@ export function runDoctor({ bookRoot, packageRoot = PACKAGE_ROOT, nodeVersion = 
     if (status === "warning") warnings.push(...findings);
     checks.push(checkResult(template.id, template.title, status, findings));
   };
+  const characterChecks = {
+    id: "character-checks", title: "Character checks are valid",
+    why: "Invalid character checks prevent Weaver from checking the book's prose.",
+    fix: "Correct the named entry in quality/character-checks.json."
+  };
+  try {
+    loadCharacterChecks(root);
+    addGuardCheck(characterChecks, "pass");
+  } catch (error) {
+    addGuardCheck(characterChecks, "blocking", { problem: error.message });
+  }
   const codex = codexStatus ?? probeCodex(root, codexHome);
   const guardrails = {
     claude: { problems: claudeGuardProblems(root, homeDirectory) },

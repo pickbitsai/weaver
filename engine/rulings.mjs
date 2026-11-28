@@ -38,11 +38,11 @@ export function applyRulings(root, project, findings, { kind, sourceOf, quoteOf,
   for (const finding of findings) {
     const source = sourceOf(finding);
     const quote = quoteOf(finding);
-    const id = findingId(kind, source, finding.scene_id, finding.paragraph, quote);
+    const id = findingId(kind, finding.ruling_key ?? source, finding.scene_id, finding.paragraph, quote);
     const passage = passageText(scenes, finding.scene_id, finding.paragraph);
     const passageHash = passage === null ? null : sha256(passage);
     const ruling = [...rulings].reverse().find((item) => item.finding_id === id);
-    const earlier = ruling || [...rulings].reverse().find((item) => item.kind === kind && item.source === source && item.scene_id === finding.scene_id && item.paragraph === finding.paragraph);
+    const earlier = ruling || [...rulings].reverse().find((item) => item.kind === kind && item.source === source && item.ruling_key === finding.ruling_key && item.scene_id === finding.scene_id && item.paragraph === finding.paragraph);
     const active = ruling && ruling.passage_sha256 === passageHash;
     if (active && ["allow", "intended"].includes(ruling.decision)) {
       if (finding.severity === "block") allowed_blocking.push(id);
@@ -76,6 +76,7 @@ export function saveRuling(root, project, finding, decision, note = "") {
   const document = readRulings(root);
   const entry = {
     finding_id: finding.id, kind: finding.kind, source: finding.source,
+    ...(finding.ruling_key ? { ruling_key: finding.ruling_key } : {}),
     scene_id: finding.scene_id, paragraph: finding.paragraph, passage_sha256: sha256(passage),
     decision, note: String(note), ruled_at: new Date().toISOString(), generator: GENERATOR
   };

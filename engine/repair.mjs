@@ -15,11 +15,12 @@ import { chapterProseHash, worldBible } from "./review.mjs";
 import { runRulesOnScenes } from "./rules.mjs";
 import { blockingRuleRegression } from "./rule-regression.mjs";
 import { runVoiceCheck } from "./voice.mjs";
+import { CHARACTER_CHECKS_PATH } from "./character-checks.mjs";
 
 export const REPAIR_CONTRACT = '{"edits":[{"scene_id":"<id>","paragraph":1,"finding_ids":["<id>"],"before":"<exact source paragraph>","after":"<replacement paragraph>","reason":"<one sentence>"}],"declined":[{"finding_id":"<id>","reason":"<one sentence>"}]}';
 const paras = (prose) => prose.split(/\n\s*\n/u).filter((part) => part.trim());
 const fileHash = (root, path) => existsSync(join(root, path)) ? sha256(readFileSync(join(root, path))) : sha256("");
-const key = (finding) => `${finding.kind}:${finding.source}:${finding.scene_id}:${finding.paragraph}`;
+const key = (finding) => `${finding.kind}:${finding.rule_id ?? finding.source}:${finding.scene_id}:${finding.paragraph}`;
 const measuredUnit = (finding) => ["scene", "chapter"].includes(finding.measurement?.unit);
 const locationsOf = (finding) => measuredUnit(finding) ? finding.locations : [finding];
 const sameTarget = (finding, item) => measuredUnit(finding)
@@ -32,7 +33,7 @@ export function selectRepairFindings(findings) {
     const decision = finding.ruling?.decision || finding.ruling;
     if (["allow", "intended"].includes(decision)) return false;
     return ["fix", "author wants this fixed"].includes(decision) ||
-      (finding.kind === "rule" && finding.severity === "block") ||
+      (finding.kind === "rule" && (finding.severity === "block" || finding.source === "character-checks")) ||
       (finding.kind === "voice" && finding.severity === "warn") ||
       (finding.kind === "judgment" && finding.queued === true);
   }).map((finding) => [finding.id, finding])).values()];
@@ -51,6 +52,7 @@ export function repairInputs(root, project, chapter, snapshot = {}) {
   const editorial = existsSync(editorialPath) ? readFileSync(editorialPath, "utf8") : "_No editorial rules._";
   const hashes = { chapter_prose: chapterProseHash(scenes, chapter), findings: sha256(JSON.stringify(allFindings)),
     rules: fileHash(root, "quality/rules.json"), rulings: fileHash(root, "continuity/rulings.json"),
+    ...(existsSync(join(root, CHARACTER_CHECKS_PATH)) ? { character_checks: fileHash(root, CHARACTER_CHECKS_PATH) } : {}),
     editorial_rules: fileHash(root, "quality/editorial-rules.md"), world_bible: sha256(bible), registry: fileHash(root, "world-bible/characters.json"),
     repair_settings: sha256(JSON.stringify(project.repair || {})) };
   return { chapter, scenes, findings, hashes, bible, registry, editorial };

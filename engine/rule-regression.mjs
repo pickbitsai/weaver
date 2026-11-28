@@ -16,8 +16,8 @@ function measurementChange(rule, before, after) {
 
 export function blockingRuleRegression(rules, before, after) {
   for (const rule of rules.filter((rule) => rule.severity === "block")) {
-    const previous = before.findings.filter((finding) => finding.rule_id === rule.id);
-    const proposed = after.findings.filter((finding) => finding.rule_id === rule.id);
+    const previous = before.findings.filter((finding) => finding.rule_id === rule.id && finding.severity === "block");
+    const proposed = after.findings.filter((finding) => finding.rule_id === rule.id && finding.severity === "block");
     if (!proposed.length) continue;
     // Rank measured units by severity so inserting a paragraph cannot turn an
     // unchanged finding into a regression just by moving its paragraph number.

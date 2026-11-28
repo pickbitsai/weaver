@@ -7,6 +7,7 @@ import { readerText } from "./prose.mjs";
 import { applyRulings } from "./rulings.mjs";
 import { loadCharacters } from "./characters.mjs";
 import { attributeSpans } from "./voice.mjs";
+import { evaluateCharacterChecks, loadCharacterChecks } from "./character-checks.mjs";
 
 const RULES_PATH = join("quality", "rules.json");
 const RULE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
@@ -394,14 +395,15 @@ function prepareScene(scene, characters) {
       const line = lines[index++];
       segment.speaker = line?.text === segment.text && line.method !== "unattributed" ? line.speaker : null;
     }
-    paragraphs.push({ number, scene, text: classified.text, segments: classified.segments });
+    paragraphs.push({ number, scene, text: classified.text, segments: classified.segments, lines });
     continuingDialogue = classified.continues;
   }
   return paragraphs.filter((paragraph) => paragraph.text.trim());
 }
 
-export function runRulesOnScenes(root, project, allScenes, { sceneIds = null, includeMeasurements = false } = {}) {
+export function runRulesOnScenes(root, project, allScenes, { sceneIds = null, includeMeasurements = false, characterChapters = [] } = {}) {
   const document = loadRules(root);
+  const characterChecks = loadCharacterChecks(root);
   const characters = loadCharacters(root).characters;
   const rules = document.rules.map((rule) => ({ ...rule,
     ...((rule.scope && rule.scope !== "all") || CHARACTER_SCOPES.some((key) => rule[key] !== undefined)
@@ -434,14 +436,20 @@ export function runRulesOnScenes(root, project, allScenes, { sceneIds = null, in
       findings.push(...evaluateRule(rule, scene, paragraphs, unitParagraphs, measurements));
     }
   }
-  const rulingOptions = { kind: "rule", sourceOf: (finding) => finding.rule_id, quoteOf: (finding) => finding.excerpt, scenes: allScenes };
+  findings.push(...evaluateCharacterChecks(root, project, characterChecks, allScenes, scenes, characterChapters, characters,
+    (scene) => prepared.get(scene.id) || prepareScene(scene, characters)));
+  const rulingOptions = { kind: "rule", sourceOf: (finding) => finding.source ?? finding.rule_id, quoteOf: (finding) => finding.excerpt, scenes: allScenes };
   const filtered = applyRulings(root, project, findings, rulingOptions);
   const blocking = filtered.findings.filter((finding) => finding.severity === "block").length;
   const warnings = filtered.findings.filter((finding) => finding.severity === "warn").length;
   return {
     ok: blocking === 0, findings: filtered.findings, blocking, warnings,
-    allowed_blocking: filtered.allowed_blocking, rules_checked: document.rules.length,
-    rules: document.rules.map((rule) => ({ ...rule, scope: effectiveScope(rule), scope_description: ruleScopeDescription(rule, characters) })),
+    allowed_blocking: filtered.allowed_blocking, rules_checked: document.rules.length + characterChecks.length,
+    rules: [
+      ...document.rules.map((rule) => ({ ...rule, scope: effectiveScope(rule), scope_description: ruleScopeDescription(rule, characters) })),
+      ...new Map(characterChecks.slice().sort((a, b) => Number(a.severity === "block") - Number(b.severity === "block"))
+        .map(({ id, type, severity }) => [id, { id, type, severity, message: `Follow the configured ${type} character checks.` }])).values()
+    ],
     ...(includeMeasurements ? { measurements: applyRulings(root, project, measurements, rulingOptions).findings } : {})
   };
 }
@@ -453,9 +461,14 @@ export function runRules(root, project, options = {}) {
 export function runRulesForScene(root, project, sceneId, text) {
   const [chapter, scene] = sceneId.split("-").map(Number);
   const prose = extractProse(text, `scene ${sceneId}`);
-  // Like runRules({ sceneIds: [sceneId] }), chapter rules see only this scene.
-  // Passing it to applyRulings also hashes the proposed passage, not disk text.
-  return runRulesOnScenes(root, project, [{ id: sceneId, chapter, scene, prose, pov: scenePov(text) }], { includeMeasurements: true });
+  const proposed = { id: sceneId, chapter, scene, prose, pov: scenePov(text) };
+  if (!loadCharacterChecks(root).some(({ type, entry }) => type === "voice" && entry.kind === "tic")) {
+    return runRulesOnScenes(root, project, [proposed], { includeMeasurements: true });
+  }
+  // Character tics use their whole chapter. Other rules keep the selected-scene scope.
+  const scenes = loadScenes(root, project).filter((candidate) => candidate.id !== sceneId).concat(proposed)
+    .sort((a, b) => a.chapter - b.chapter || a.scene - b.scene);
+  return runRulesOnScenes(root, project, scenes, { sceneIds: [sceneId], includeMeasurements: true });
 }
 
 export function rulesPath() {
