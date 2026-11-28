@@ -177,11 +177,29 @@ test("accept applies exactly the chosen edit bytes in one chapter-only approval 
 test("accept refuses a subset leaving a block and refuses another pending chapter", async (t) => {
   const { root, project, paths, bytes } = makeBook(t);
   await repairChapter(root, project, { chapter: 1, run: true, onProgress: quiet });
-  assert.throws(() => acceptProposal(root, project, 1, { edits: [1] }), /Blocking findings.*ruling.*Ask again/u);
+  assert.throws(() => acceptProposal(root, project, 1, { edits: [1] }), /Blocking findings.*edit.*ruling/su);
   assert.equal(readFileSync(paths[0], "utf8"), bytes[0]);
   writeFileSync(paths[2], bytes[2].replace("quiet", "green"));
   assert.throws(() => acceptProposal(root, project, 1), /Another chapter has pending/u);
   assert.equal(readFileSync(paths[0], "utf8"), bytes[0]);
+});
+
+test("accept names the gated warning a chosen subset would leave and preserves disk text", async (t) => {
+  const { root, project, paths, bytes } = makeBook(t, { severity: "warn" });
+  project.approve_refuses_on = ["block", "warn"];
+  writeFileSync(join(root, "project.json"), JSON.stringify(project));
+  const inputs = repairInputs(root, project, 1);
+  const finding = inputs.findings.find((item) => item.paragraph === 3);
+  const proposal = await repairChapter(root, project, { chapter: 1, run: true, onProgress: quiet });
+  assert.equal(proposal.status, "ready");
+  assert.throws(() => acceptProposal(root, project, 1, { edits: [1] }), (error) => {
+    assert.ok(error.message.includes(finding.id));
+    assert.match(error.message, /murky.*scene 1-1.*paragraph 3.*Choose a precise description/iu);
+    assert.match(error.message, /edit.*ruling/isu);
+    return true;
+  });
+  assert.equal(readFileSync(paths[0], "utf8"), bytes[0]);
+  assert.ok(acceptProposal(root, project, 1).id);
 });
 
 test("prose, rules, rulings and findings changes stale proposals; reject preserves record and note", async (t) => {

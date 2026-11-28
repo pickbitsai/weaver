@@ -24,9 +24,12 @@ export function scenePov(text) {
   return header.match(/^\*\*POV:\*\*[\t ]*([^\r\n]*)/mu)?.[1].trim() || null;
 }
 
-export function loadScenes(root, project) {
+export function loadScenes(root, project, { allowEmpty = false } = {}) {
   const manuscriptRoot = join(root, project.source_root);
-  if (!existsSync(manuscriptRoot)) throw new Error(`missing source root: ${project.source_root}`);
+  if (!existsSync(manuscriptRoot)) {
+    if (allowEmpty) return [];
+    throw new Error(`missing source root: ${project.source_root}`);
+  }
   const scenes = [];
   for (const chapterName of readdirSync(manuscriptRoot)) {
     const chapterMatch = /^chapter-(\d+)$/.exec(chapterName);
@@ -56,7 +59,7 @@ export function loadScenes(root, project) {
     }
   }
   scenes.sort((a, b) => a.chapter - b.chapter || a.scene - b.scene);
-  if (!scenes.length) throw new Error("no canonical scenes found");
+  if (!scenes.length && !allowEmpty) throw new Error("no canonical scenes found");
   const seen = new Set();
   for (const scene of scenes) {
     if (seen.has(scene.id)) throw new Error(`duplicate scene ${scene.id}`);

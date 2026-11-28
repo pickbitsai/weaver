@@ -3,8 +3,8 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join, relative, resolve } from "node:path";
-import { countWords, extractProse } from "./manuscript.mjs";
-import { runRules } from "./rules.mjs";
+import { countWords, extractProse, loadScenes } from "./manuscript.mjs";
+import { requireApprovalRules, runRules, runRulesOnScenes } from "./rules.mjs";
 import { GENERATOR } from "./identity.mjs";
 import { buildVoiceProfiles, runVoiceCheck } from "./voice.mjs";
 import { backupAfterCommit } from "./backup.mjs";
@@ -112,7 +112,6 @@ function chapterFindings(root, project, pending) {
   const result = runRules(root, project, { sceneIds: available });
   const voice = runVoiceCheck(root, project, { sceneIds: available });
   const byScene = new Map();
-  byScene.allowed_blocking = result.allowed_blocking;
   for (const finding of result.findings) {
     if (!byScene.has(finding.scene_id)) byScene.set(finding.scene_id, []);
     byScene.get(finding.scene_id).push(finding);
@@ -213,12 +212,9 @@ export function approveChapter(root, project, chapter = null, note = "", { subje
   const selectedChapter = chapter === null ? chapters[0] : Number(chapter);
   if (!Number.isInteger(selectedChapter) || !chapters.includes(selectedChapter)) throw new Error(`${formatChapter(chapter)} has no scene changes waiting for approval.`);
   const selected = pending.chapters.find((entry) => entry.chapter === selectedChapter).scenes;
-  const selectedFindings = chapterFindings(root, project, { ...pending, scenes: selected });
-  const blocking = selected.flatMap((scene) => selectedFindings.get(scene.id) || []).filter((finding) => finding.severity === "block");
-  if (blocking.length) {
-    const lines = blocking.map((finding) => `${finding.scene_id}: ${finding.rule_id} (paragraph ${finding.paragraph}): ${finding.message}`);
-    throw new Error(`Approval stopped because Chapter ${selectedChapter} has blocking style findings:\n- ${lines.join("\n- ")}`);
-  }
+  const scenes = loadScenes(root, project, { allowEmpty: true }).filter((scene) => scene.chapter === selectedChapter);
+  const rules = runRulesOnScenes(root, project, scenes);
+  requireApprovalRules(project, rules.findings, `Approval stopped because Chapter ${selectedChapter} has blocking style findings`);
   for (const scene of selected) {
     if (!scene.deleted) writeFooter(scene.absolute, countWords(extractProse(readFileSync(scene.absolute, "utf8"), scene.path)));
   }
@@ -233,7 +229,7 @@ export function approveChapter(root, project, chapter = null, note = "", { subje
   if (sha.status !== 0) throw new Error("approval was saved, but its id could not be read from Git");
   backupAfterCommit(root);
   const voices = buildVoiceProfiles(root, project);
-  return { chapter: selectedChapter, id: sha.stdout.trim(), paths, message: subject, voice_profiles: voices.profiles.length, allowed_blocking: selectedFindings.allowed_blocking || [] };
+  return { chapter: selectedChapter, id: sha.stdout.trim(), paths, message: subject, voice_profiles: voices.profiles.length, allowed_blocking: rules.allowed_blocking };
 }
 
 // An imported book is the author's existing work: it is the starting point, not a pending change.

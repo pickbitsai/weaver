@@ -7,6 +7,10 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, write
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { approveChapter } from "../engine/changes.mjs";
+import { readProject, validateProject } from "../engine/project.mjs";
+import { runRules } from "../engine/rules.mjs";
+import { saveRuling } from "../engine/rulings.mjs";
 
 const ROOT = resolve(".");
 const CLI = join(ROOT, "scripts", "weaver.mjs");
@@ -71,7 +75,7 @@ test("changes and approve commit only one chapter, recompute words, add trailer,
     const show = git(root, ["show", "--format=%B", "--name-only", "HEAD"], { GIT_CONFIG_GLOBAL: globalConfig });
     assert.equal(show.status, 0, show.stderr);
     assert.match(show.stdout, /Approve chapter 1: Opening pass/);
-    assert.match(show.stdout, /Approved-with: PickBits Weaver 0\.3\.1/);
+    assert.match(show.stdout, /Approved-with: PickBits Weaver 0\.3\.2/);
     assert.match(show.stdout, /manuscript[\\/]chapter-01[\\/]scene-01[\\/]scene\.md/);
     assert.doesNotMatch(show.stdout, /chapter-02/);
     assert.equal(git(root, ["config", "--local", "--get", "user.name"], { GIT_CONFIG_GLOBAL: globalConfig }).stdout.trim(), "Author");
@@ -101,6 +105,63 @@ test("approve refuses no pending changes and blocking style findings", () => {
     assert.equal(git(root, ["log", "--format=%s"]).stdout.trim(), "Baseline");
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("approval gates warnings across the chapter and honors an intended ruling", (t) => {
+  const root = book({ baseline: true });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  addScene(root, 1, 2, "The panel is uneven.");
+  const baseline = run(root, ["approve", "--root", root, "--chapter", "1"]);
+  assert.equal(baseline.status, 0, baseline.stderr + baseline.stdout);
+  addScene(root, 1, 1, "The door is open.");
+  const project = { ...readProject(root), approve_refuses_on: ["warn"] };
+  writeFileSync(join(root, "project.json"), JSON.stringify(project));
+  writeFileSync(join(root, "quality", "rules.json"), JSON.stringify({ version: 1, rules: [{
+    id: "panel", type: "phrase-list", severity: "warn", phrases: ["uneven"], message: "Describe the panel precisely."
+  }] }));
+  const [finding] = runRules(root, project).findings;
+  const result = run(root, ["approve", "--root", root, "--chapter", "1"]);
+  const output = result.stderr + result.stdout;
+  assert.equal(result.status, 1, output);
+  assert.ok(output.includes(finding.id), output);
+  assert.match(output, /panel.*scene 1-2.*paragraph 1.*Describe the panel precisely/iu);
+  assert.match(output, /edit.*ruling/isu);
+  saveRuling(root, project, finding, "intended");
+  const approved = run(root, ["approve", "--root", root, "--chapter", "1"]);
+  assert.equal(approved.status, 0, approved.stderr);
+});
+
+test("approval preserves default warning behavior and accepts per-rule gate overrides", (t) => {
+  for (const [severity, gate, refuses] of [["warn", undefined, false], ["warn", true, true], ["block", false, false]]) {
+    const root = book({ baseline: true });
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    addScene(root, 1, 1, "The panel is uneven.");
+    writeFileSync(join(root, "quality", "rules.json"), JSON.stringify({ version: 1, rules: [{
+      id: "panel", type: "phrase-list", severity, gate, phrases: ["uneven"], message: "Describe the panel precisely."
+    }] }));
+    const result = run(root, ["approve", "--root", root, "--chapter", "1"]);
+    assert.equal(result.status, refuses ? 1 : 0, result.stderr);
+  }
+});
+
+test("the approval gate also handles deletion of the last scene", (t) => {
+  const root = book({ baseline: true });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const path = scenePath(root);
+  rmSync(path);
+  assert.ok(approveChapter(root, readProject(root), 1).id);
+  assert.equal(existsSync(path), false);
+  assert.match(git(root, ["show", "--format=", "--name-status", "HEAD"]).stdout, /^D\s+manuscript\//u);
+});
+
+test("approval severity settings validate as an array of supported severities", (t) => {
+  const root = book();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const project = readProject(root);
+  assert.deepEqual(validateProject({ ...project, approve_refuses_on: [] }), []);
+  for (const value of ["warn", null, ["info"]]) {
+    assert.match(validateProject({ ...project, approve_refuses_on: value }).join(), /approve_refuses_on/u);
   }
 });
 

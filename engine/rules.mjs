@@ -12,6 +12,7 @@ const RULES_PATH = join("quality", "rules.json");
 const RULE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const SCOPES = new Set(["all", "narration", "dialogue"]);
 const CHARACTER_SCOPES = ["speakers", "except_speakers", "pov", "except_pov"];
+const LITERAL_TYPES = new Set(["phrase-list", "max-per-paragraph", "count-per-words"]);
 const TYPES = new Set([
   "count-per-words",
   "phrase-list",
@@ -49,6 +50,22 @@ function validateRule(rule, index, ids, characterIds) {
   else ids.add(rule.id);
   if (!TYPES.has(rule.type)) errors.push(`rules[${index}].type is unsupported`);
   if (!["block", "warn"].includes(rule.severity)) errors.push(`rules[${index}].severity must be block or warn`);
+  if (rule.gate !== undefined && typeof rule.gate !== "boolean") errors.push(`rules[${index}].gate must be boolean`);
+  if (rule.chapters !== undefined) {
+    const bounds = rule.chapters;
+    if (!bounds || typeof bounds !== "object" || Array.isArray(bounds) ||
+      Object.entries(bounds).some(([key, value]) => !["from", "to"].includes(key) || !Number.isSafeInteger(value) || value < 1) ||
+      bounds.from > bounds.to) {
+      errors.push(`rules[${index}].chapters must have optional positive integer from and to bounds with from <= to`);
+    }
+  }
+  if (LITERAL_TYPES.has(rule.type)) {
+    for (const flag of ["case_sensitive", "whole_word"]) {
+      if (rule[flag] !== undefined && typeof rule[flag] !== "boolean") errors.push(`rules[${index}].${flag} must be boolean`);
+    }
+  } else if (rule.whole_word !== undefined) {
+    errors.push(`rules[${index}].whole_word is only supported by phrase-list, max-per-paragraph, and count-per-words`);
+  }
   requireString(rule, "message", errors);
   if (rule.scope !== undefined && !SCOPES.has(rule.scope)) errors.push(`rules[${index}].scope must be all, narration, or dialogue`);
   for (const key of CHARACTER_SCOPES) {
@@ -72,7 +89,6 @@ function validateRule(rule, index, ids, characterIds) {
     if (!Array.isArray(rule.phrases) || !rule.phrases.length || rule.phrases.some((phrase) => typeof phrase !== "string" || !phrase)) {
       errors.push(`rules[${index}].phrases must be a non-empty string array`);
     }
-    if (rule.case_sensitive !== undefined && typeof rule.case_sensitive !== "boolean") errors.push(`rules[${index}].case_sensitive must be boolean`);
   } else if (rule.type === "sentence-start-share") {
     requireString(rule, "word", errors);
     if (typeof rule.max_share !== "number" || !Number.isFinite(rule.max_share) || rule.max_share < 0 || rule.max_share > 1) errors.push(`rules[${index}].max_share must be between 0 and 1`);
@@ -133,9 +149,18 @@ function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
-function phrasePattern(phrase, caseSensitive) {
-  const escaped = escapeRegex(normaliseApostrophes(phrase)).replaceAll("'", "['’]");
-  return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, `${caseSensitive ? "" : "i"}gu`);
+function literalMatches(text, literal, rule) {
+  const phrase = rule.type === "phrase-list";
+  const caseSensitive = rule.case_sensitive ?? !phrase;
+  if (!phrase && !rule.whole_word && caseSensitive) return occurrences(text, literal);
+  let pattern = escapeRegex(literal);
+  if (phrase || rule.whole_word) pattern = escapeRegex(normaliseApostrophes(literal)).replaceAll("'", "['’]");
+  if (rule.whole_word) {
+    pattern = `(?<![\\p{L}\\p{Nd}]|\\p{L}['’])${pattern}(?![\\p{L}\\p{Nd}]|['’]\\p{L})`;
+  } else if (phrase) {
+    pattern = `(?<![\\p{L}\\p{N}])${pattern}(?![\\p{L}\\p{N}])`;
+  }
+  return regexOccurrences(text, pattern, caseSensitive ? "u" : "iu");
 }
 
 function excerpt(text, index, length = 0) {
@@ -210,6 +235,10 @@ export function ruleScopeDescription(rule, characters = []) {
   if (rule.except_speakers) parts.push(`Skips dialogue attributed to ${names(rule.except_speakers)}; unattributed dialogue is included`);
   if (rule.pov) parts.push(`Applies in ${names(rule.pov)}'s POV chapters`);
   if (rule.except_pov) parts.push(`Skips ${names(rule.except_pov)}'s POV chapters; scenes without a POV are included`);
+  const { from, to } = rule.chapters || {};
+  if (from !== undefined && to !== undefined) parts.push(`Applies to chapters ${from} through ${to}`);
+  else if (from !== undefined) parts.push(`Applies from chapter ${from} onward`);
+  else if (to !== undefined) parts.push(`Applies through chapter ${to}`);
   return parts.join(". ") || "Applies to all text";
 }
 
@@ -249,6 +278,7 @@ function makeFinding(rule, scene, paragraph, index, length, extra = {}) {
   return {
     rule_id: rule.id,
     severity: rule.severity,
+    ...(rule.gate === undefined ? {} : { gate: rule.gate }),
     scene_id: scene.id,
     chapter: scene.chapter,
     paragraph: paragraph.number,
@@ -301,7 +331,7 @@ function evaluateRule(rule, scene, paragraphs, unitParagraphs, measurements) {
     for (const [, groupParagraphs] of groups) {
       const parts = groupParagraphs.flatMap((paragraph) => scopedText(paragraph, scope).map((segment) => ({ paragraph, segment })));
       const words = parts.reduce((sum, part) => sum + countWords(part.segment.text), 0);
-      const matches = parts.flatMap((part) => occurrences(part.segment.text, rule.text).map((match) => ({ ...match, index: match.index + part.segment.start, paragraph: part.paragraph })));
+      const matches = parts.flatMap((part) => literalMatches(part.segment.text, rule.text, rule).map((match) => ({ ...match, index: match.index + part.segment.start, paragraph: part.paragraph })));
       const count = matches.length;
       if (groupParagraphs.length) {
         const match = matches[0] || { paragraph: groupParagraphs[0], index: 0, length: 0 };
@@ -320,8 +350,9 @@ function evaluateRule(rule, scene, paragraphs, unitParagraphs, measurements) {
     for (const paragraph of paragraphs) {
       for (const segment of scopedText(paragraph, scope)) {
         for (const phrase of rule.phrases) {
-          const matches = [...segment.text.matchAll(phrasePattern(phrase, rule.case_sensitive))];
-          for (const match of matches) findings.push(makeFinding(rule, scene, paragraph, segment.start + match.index, match[0].length));
+          for (const match of literalMatches(segment.text, phrase, rule)) {
+            findings.push(makeFinding(rule, scene, paragraph, segment.start + match.index, match.length));
+          }
         }
       }
     }
@@ -336,7 +367,7 @@ function evaluateRule(rule, scene, paragraphs, unitParagraphs, measurements) {
   } else if (rule.type === "max-per-paragraph") {
     for (const paragraph of paragraphs) {
       const parts = scopedText(paragraph, scope);
-      const matches = parts.flatMap((part) => occurrences(part.text, rule.text).map((match) => ({ ...match, index: match.index + part.start })));
+      const matches = parts.flatMap((part) => literalMatches(part.text, rule.text, rule).map((match) => ({ ...match, index: match.index + part.start })));
       const match = firstMatchInParagraph(paragraph, matches);
       measured(makeFinding(rule, scene, paragraph, match.index, match.length, { count: matches.length, limit: rule.max }),
         matches.length, matches.length > rule.max);
@@ -421,6 +452,8 @@ export function runRulesOnScenes(root, project, allScenes, { sceneIds = null, in
   for (const scene of scenes) {
     const paragraphs = prepared.get(scene.id);
     for (const rule of rules) {
+      const { from = -Infinity, to = Infinity } = rule.chapters || {};
+      if (scene.chapter < from || scene.chapter > to) continue;
       if (!inPov(scene, rule)) continue;
       if (rule.type === "count-per-words" && rule.unit === "chapter") {
         const chapterKey = `${scene.chapter}:${rule.id}`;
@@ -448,6 +481,18 @@ export function runRulesOnScenes(root, project, allScenes, { sceneIds = null, in
 
 export function runRules(root, project, options = {}) {
   return runRulesOnScenes(root, project, loadScenes(root, project), options);
+}
+
+export function gatesApproval(project, finding) {
+  return finding.kind === "rule" && (finding.gate ?? (project.approve_refuses_on ?? ["block"]).includes(finding.severity));
+}
+
+// The runner has already removed findings with active allow or intended rulings.
+export function requireApprovalRules(project, findings, heading) {
+  const gated = findings.filter((finding) => gatesApproval(project, finding));
+  if (!gated.length) return;
+  const details = gated.map((finding) => `${finding.id} ${finding.rule_id}, scene ${finding.scene_id} paragraph ${finding.paragraph}: ${finding.message}`);
+  throw new Error(`${heading}:\n- ${details.join("\n- ")}\nClear each finding with an edit that fixes it or an allow or intended ruling.`);
 }
 
 export function runRulesForScene(root, project, sceneId, text) {

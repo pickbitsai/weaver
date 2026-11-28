@@ -26,6 +26,10 @@ export function validateProject(project) {
   }
   if (project?.version !== 1) errors.push("version must be 1");
   if (project?.kind !== "book") errors.push("kind must be book");
+  if (project?.approve_refuses_on !== undefined &&
+    (!Array.isArray(project.approve_refuses_on) || project.approve_refuses_on.some((severity) => !["block", "warn"].includes(severity)))) {
+    errors.push("approve_refuses_on must be an array containing only block or warn");
+  }
   if (project?.project_id && !PROJECT_ID_PATTERN.test(project.project_id)) {
     errors.push("project_id must use lowercase letters, numbers, and hyphens");
   }

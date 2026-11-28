@@ -12,7 +12,7 @@ import { buildPacket, extractJsonBlock, savedAnswerNote, validateAndRepair } fro
 import { readerText } from "./prose.mjs";
 import { writeRecord } from "./records.mjs";
 import { chapterProseHash, worldBible } from "./review.mjs";
-import { runRulesOnScenes } from "./rules.mjs";
+import { gatesApproval, requireApprovalRules, runRulesOnScenes } from "./rules.mjs";
 import { blockingRuleRegression } from "./rule-regression.mjs";
 import { runVoiceCheck } from "./voice.mjs";
 
@@ -27,12 +27,13 @@ const sameTarget = (finding, item) => measuredUnit(finding)
     (finding.measurement.unit === "chapter" ? item.chapter === finding.chapter : item.scene_id === finding.scene_id)
   : key(item) === key(finding);
 
-export function selectRepairFindings(findings) {
+export function selectRepairFindings(findings, project = {}) {
   return [...new Map(findings.filter((finding) => {
     const decision = finding.ruling?.decision || finding.ruling;
     if (["allow", "intended"].includes(decision)) return false;
     return ["fix", "author wants this fixed"].includes(decision) ||
       (finding.kind === "rule" && finding.severity === "block") ||
+      gatesApproval(project, finding) ||
       (finding.kind === "voice" && finding.severity === "warn") ||
       (finding.kind === "judgment" && finding.queued === true);
   }).map((finding) => [finding.id, finding])).values()];
@@ -44,15 +45,17 @@ export function repairInputs(root, project, chapter, snapshot = {}) {
   if (!scenes.length) throw new Error(`unknown chapter: ${chapter}`);
   const collected = snapshot.collected || collectFindings(root, project, { chapter, all: true });
   const allFindings = [...collected.findings, ...collected.notes].filter((finding) => finding.chapter === chapter);
-  const findings = selectRepairFindings(allFindings);
+  const findings = selectRepairFindings(allFindings, project);
   const bible = worldBible(root);
   const registry = JSON.stringify(loadCharacters(root).characters, null, 2);
   const editorialPath = join(root, "quality", "editorial-rules.md");
   const editorial = existsSync(editorialPath) ? readFileSync(editorialPath, "utf8") : "_No editorial rules._";
+  const repairSettings = project.approve_refuses_on === undefined ? project.repair || {}
+    : { repair: project.repair || {}, approve_refuses_on: project.approve_refuses_on };
   const hashes = { chapter_prose: chapterProseHash(scenes, chapter), findings: sha256(JSON.stringify(allFindings)),
     rules: fileHash(root, "quality/rules.json"), rulings: fileHash(root, "continuity/rulings.json"),
     editorial_rules: fileHash(root, "quality/editorial-rules.md"), world_bible: sha256(bible), registry: fileHash(root, "world-bible/characters.json"),
-    repair_settings: sha256(JSON.stringify(project.repair || {})) };
+    repair_settings: sha256(JSON.stringify(repairSettings)) };
   return { chapter, scenes, findings, hashes, bible, registry, editorial };
 }
 
@@ -246,8 +249,7 @@ export function acceptProposal(root, project, chapter, { edits: selected = null,
   const chosen = record.edits.filter((edit) => numbers.includes(edit.number));
   const checked = validateRepairEdits(root, project, inputs, { edits: chosen, declined: [] });
   if (checked.dropped_edits.length) throw new Error(`Edits cannot be accepted: ${checked.dropped_edits.map((edit) => edit.why).join("; ")}`);
-  const blocking = checked.remaining_findings.filter((finding) => finding.severity === "block");
-  if (blocking.length) throw new Error(`Blocking findings would remain: ${blocking.map((finding) => `${finding.id} ${finding.source}, ${finding.scene_id} paragraph ${finding.paragraph}`).join("; ")}. Make a ruling on the Findings page or Ask again.`);
+  requireApprovalRules(project, checked.remaining_findings, "Blocking findings would remain");
   const proposed = applyEditsInMemory(inputs.scenes, chosen);
   const originals = new Map();
   for (const scene of proposed.filter((item) => chosen.some((edit) => edit.scene_id === item.id))) {

@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { readProject } from "../engine/project.mjs";
-import { runRules, runRulesForScene } from "../engine/rules.mjs";
+import { runRules, runRulesForScene, validateRules } from "../engine/rules.mjs";
 import { seedCharacters } from "../engine/characters.mjs";
 import { initializeProject } from "../engine/init.mjs";
 import { importBook } from "../engine/import.mjs";
@@ -47,6 +47,52 @@ test("every rules type has a clean fixture and a violating fixture", () => {
   assert.equal(one({ ...base, id: "paragraph", type: "max-per-paragraph", text: "—", max: 1 }, "One — two — three.").findings[0].limit, 1);
   assert.equal(one({ ...base, id: "digits", type: "regex", pattern: "\\d+", flags: "g" }, "There are 42 doors.").findings.length, 1);
   assert.equal(one({ ...base, id: "clean", type: "phrase-list", phrases: ["delve"] }, "She stayed with the plain words.").findings.length, 0);
+});
+
+test("phrase and counting rules match whole words with Unicode and apostrophe boundaries", (t) => {
+  const base = { severity: "warn", message: "Limit first-person pronouns.", whole_word: true, case_sensitive: true };
+  const rules = [
+    { ...base, id: "phrase", type: "phrase-list", phrases: ["I"] },
+    { ...base, id: "paragraph", type: "max-per-paragraph", text: "I", max: 0 },
+    { ...base, id: "density", type: "count-per-words", text: "I", max: 0, per_words: 100, unit: "scene" }
+  ];
+  const root = fixture(rules, ["I went", "In time", "It is", "I'm here", "said I.", "Ivy and I", "I’d wait", "(I,)", "éI I٣", "lowercase i."].join("\n\n"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const result = runRules(root, readProject(root));
+  for (const id of ["phrase", "paragraph"]) {
+    const findings = result.findings.filter((item) => item.rule_id === id);
+    assert.deepEqual(findings.map((item) => [item.paragraph, item.matched_text]), [[1, "I"], [5, "I"], [6, "I"], [8, "I"]]);
+  }
+  assert.equal(result.findings.find((item) => item.rule_id === "density").count, 4);
+  writeRules(root, rules.map((rule) => ({ ...rule, case_sensitive: false })));
+  const insensitive = runRules(root, readProject(root));
+  assert.equal(insensitive.findings.find((item) => item.rule_id === "density").count, 5);
+  for (const id of ["phrase", "paragraph"]) {
+    assert.equal(insensitive.findings.find((item) => item.rule_id === id && item.paragraph === 10).matched_text, "i");
+  }
+});
+
+test("chapter ranges apply inclusive bounds to all rules, including chapter totals", (t) => {
+  const base = { severity: "warn", message: "Review this wording." };
+  const root = fixture([
+    { ...base, id: "from", type: "phrase-list", phrases: ["panel"], chapters: { from: 16 } },
+    { ...base, id: "to", type: "regex", pattern: "panel", chapters: { to: 15 } },
+    { ...base, id: "density", type: "count-per-words", text: "panel", max: 0, per_words: 100, unit: "chapter", chapters: { from: 16, to: 16 } }
+  ], "The panel is blue.");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const manuscript = join(root, "manuscript");
+  for (const chapter of [15, 16, 17]) cpSync(join(manuscript, "chapter-01"), join(manuscript, `chapter-${chapter}`), { recursive: true });
+  const { findings } = runRules(root, readProject(root), { sceneIds: ["15-1", "16-1", "17-1"] });
+  assert.deepEqual(findings.map((item) => [item.rule_id, item.chapter]), [["to", 15], ["from", 16], ["density", 16], ["from", 17]]);
+  assert.equal(findings.find((item) => item.rule_id === "density").measurement.words, 4);
+});
+
+test("rules validate gate flags, word flags, and chapter bounds", () => {
+  const rule = { id: "phrase", type: "phrase-list", severity: "warn", message: "Review wording.", phrases: ["panel"] };
+  assert.deepEqual(validateRules({ version: 1, rules: [{ ...rule, gate: false, whole_word: true, chapters: { to: 16 } }] }), []);
+  for (const [field, value] of [["gate", "true"], ["whole_word", 1], ["chapters", []], ["chapters", { from: 0 }], ["chapters", { to: 1.5 }], ["chapters", { from: 17, to: 16 }], ["chapters", { form: 16 }]]) {
+    assert.match(validateRules({ version: 1, rules: [{ ...rule, [field]: value }] }).join(), new RegExp(field, "u"));
+  }
 });
 
 test("scope and multi-paragraph dialogue use reader text", () => {
