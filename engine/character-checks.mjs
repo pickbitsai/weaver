@@ -37,10 +37,11 @@ const fields = {
   unwantedDesire: { character: "text", permitted: ["text"], desire: ["regex"] },
   ticRepetition: { character: "text", filler: "regex", tell: "regex", limit: "count" },
   loreViolation: { subjects: ["text"], pattern: "regex", note: "text" },
-  arcStages: { character: "text", book: "book", from: "position", to: "position", voice: "text", note: "text",
-    tooEarly: [{ pattern: "regex", belongsTo: "text" }] }
+  arcStages: { character: "text", book: "book", from: "position", to: "position", voice: "text" }
 };
 const optional = { _source: "string", severity: "severity", gate: "boolean", case_sensitive: "boolean", from: "position", to: "position" };
+// A stage may only describe the voice (for reviewers); with no tooEarly patterns it raises nothing.
+const typeOptional = { arcStages: { note: "text", tooEarly: [{ pattern: "regex", belongsTo: "text" }] } };
 
 function compile(pattern, sensitive, { whole = false, global = false } = {}) {
   const source = whole ? `(?<!${WORD})(?:${pattern})(?!${WORD})` : pattern;
@@ -83,7 +84,7 @@ export function loadCharacterChecks(root) {
     if (!Object.hasOwn(fields, type)) errors.push(`unknown check type ${type}`);
     else if (!Array.isArray(list)) errors.push(`${type} must be an array`);
     else list.forEach((entry, index) => {
-      validate(entry, fields[type], `${type}[${index}]`, errors, entry?.case_sensitive, optional);
+      validate(entry, fields[type], `${type}[${index}]`, errors, entry?.case_sensitive, { ...optional, ...typeOptional[type] });
       entries.push({ type, entry, index, id: `${SOURCE}/${type}`, severity: entry?.severity ?? "warn" });
     });
   }
@@ -224,9 +225,9 @@ function dialogueChecks(type, entry, scene, resolve, find, matches, emit) {
       break;
     }
     case "arcStages":
-      for (const part of characterText(scene, resolve(entry.character))) for (const { pattern, belongsTo } of entry.tooEarly) {
+      for (const part of characterText(scene, resolve(entry.character))) for (const { pattern, belongsTo } of entry.tooEarly ?? []) {
         const match = find(pattern, part.text);
-        if (match) emit(part, `This belongs to ${belongsTo}. The expected stage voice is ${entry.voice}. ${entry.note}`, match);
+        if (match) emit(part, `This belongs to ${belongsTo}. The expected stage voice is ${entry.voice}.${entry.note ? ` ${entry.note}` : ""}`, match);
       }
       break;
   }

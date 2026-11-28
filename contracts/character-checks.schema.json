@@ -141,7 +141,7 @@
     },
     "arcStages": {
       "type": "object",
-      "required": ["character","book","from","to","voice","note","tooEarly"],
+      "required": ["character","book","from","to","voice"],
       "properties": {
         "character": {"$ref":"#/$defs/text"},
         "book": {"$ref":"#/$defs/positive"},

@@ -114,6 +114,12 @@ for (const [type, entry, positive, negative, paragraphs] of cases) {
   });
 }
 
+test("an arc stage that only describes the voice is valid and raises nothing", (t) => {
+  const stage = { character: "Mira", book: 1, from: 1, to: 1, voice: "tentative" };
+  const { root, project } = fixture(t, { arcStages: [stage] }, [speak("I am certain now.")]);
+  assert.deepEqual(runRules(root, project).findings, []);
+});
+
 test("voice tics see the full chapter, while beats use one scene each", (t) => {
   const entry = { name: "Mira", markers: [{ name: "reed", pattern: "reed" }] };
   const { root, project, configure } = fixture(t, { voice: [{ ...entry, kind: "tic" }, { ...entry, kind: "beat" }] }, [
