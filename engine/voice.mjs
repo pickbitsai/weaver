@@ -231,24 +231,41 @@ function speakerTag(text, span, characters) {
   return null;
 }
 
-function readSceneSpans(root, project, scene) {
+// Registry characters a text names, by name or alias. A match inside a longer one does not count, so when one
+// character's surname is another character's name, the full name names only the first.
+export function namedCharacterIds(text, characters) {
+  const ids = new Set();
+  let end = -1;
+  for (const match of registryMatches(text, characters)) {
+    if (match.index < end) continue;
+    ids.add(match.id);
+    end = match.index + match.length;
+  }
+  return ids;
+}
+
+// The scene's documentation (speakers, who is present), from the first of its optional locations.
+export function readSceneDocument(root, project, scene) {
   const paths = [
     join(root, "scene-docs", `${scene.id}.json`),
     join(root, project.outline_scene_root || "outline/scenes", `${scene.id}.json`),
     ...(scene.path ? [join(dirname(scene.path), "attribution.json")] : [])
   ];
   const path = paths.find((candidate) => existsSync(candidate));
-  if (!path) return [];
+  if (!path) return null;
   try {
     const document = JSON.parse(readFileSync(path, "utf8"));
-    if ((!document?.sceneId || document.sceneId === scene.id) && Array.isArray(document?.spans)) {
-      return document.spans.filter((span) => Number.isSafeInteger(span?.paragraph) && span.paragraph > 0 &&
-        typeof span.text === "string" && typeof span.speaker === "string");
-    }
+    return !document?.sceneId || document.sceneId === scene.id ? document : null;
   } catch {
-    // An unreadable optional document cannot supply a speaker.
+    return null; // An unreadable optional document supplies nothing.
   }
-  return [];
+}
+
+function readSceneSpans(root, project, scene) {
+  const document = readSceneDocument(root, project, scene);
+  if (!Array.isArray(document?.spans)) return [];
+  return document.spans.filter((span) => Number.isSafeInteger(span?.paragraph) && span.paragraph > 0 &&
+    typeof span.text === "string" && typeof span.speaker === "string");
 }
 
 function documentedSpeakers(spans, documentation) {

@@ -3,6 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { countWords, sha256 } from "./manuscript.mjs";
+import { namedCharacterIds, readSceneDocument } from "./voice.mjs";
 
 export const CHARACTER_CHECKS_PATH = "quality/character-checks.json";
 const SOURCE = "character-checks";
@@ -106,20 +107,25 @@ function characterResolver(characters) {
   };
 }
 
-function sceneContext(root, project, scene, paragraphs, resolve, readPresence) {
+function sceneContext(root, project, scene, paragraphs, resolve, readPresence, names) {
   const pov = resolve(scene.pov);
   const lines = paragraphs.flatMap((paragraph) => paragraph.lines.map((line) => ({ ...line, paragraph })));
   const narration = paragraphs.flatMap((paragraph) => paragraph.segments.filter((segment) =>
     segment.scope === "narration" && segment.text.trim()).map((segment) => ({ ...segment, paragraph })));
   let listed = [];
+  let documented = [];
   if (readPresence) {
     const path = join(root, project.outline_scene_root || "outline/scenes", `${scene.id}.md`);
     const outline = existsSync(path) ? readFileSync(path, "utf8") : "";
     listed = [...outline.matchAll(/^[\t ]*(?:[-*][\t ]+)?(?:\*\*)?(?:characters(?: present)?|present)(?:\*\*)?:(?:\*\*)?[\t ]*([^\r\n]+)/gimu)]
       .flatMap((match) => match[1].split(/[,;]/u).map((name) => resolve(name.trim())?.name));
+    const present = readSceneDocument(root, project, scene)?.present;
+    documented = Array.isArray(present) ? present.filter((id) => typeof id === "string") : [];
   }
-  return { scene, paragraphs, lines, narration, pov, present: (character) =>
-    listed.includes(character.name) || paragraphs.some(({ text }) => namePattern(character.name).test(text)) };
+  // Present: listed in the outline or the scene documentation, narrating the scene, or named in it by name or alias.
+  return { scene, paragraphs, lines, narration, pov, present: (character) => listed.includes(character.name) ||
+    Boolean(character.id && (documented.includes(character.id) || pov?.id === character.id)) ||
+    paragraphs.some(({ text }) => names(character, text)) };
 }
 
 function applies(type, entry, chapter) {
@@ -160,7 +166,7 @@ function voiceFindings(entry, scenes, character, find, emit) {
   }
 }
 
-function dialogueChecks(type, entry, scene, resolve, find, matches, emit) {
+function dialogueChecks(type, entry, scene, resolve, find, matches, emit, { names }) {
   switch (type) {
     case "dialectSubstitution": {
       const speakers = new Set(entry.speakers.map(resolve).map(({ name }) => name));
@@ -195,7 +201,7 @@ function dialogueChecks(type, entry, scene, resolve, find, matches, emit) {
       if (!scene.present(speaker) || !scene.present(listener)) break;
       for (const [index, line] of scene.lines.entries()) {
         if (!line.speaker || line.speaker !== speaker.id || countWords(line.text) <= entry.maxWords) continue;
-        if (namePattern(listener.name).test(line.text) || (listener.id && scene.lines[index - 1]?.speaker === listener.id)) {
+        if (names(listener, line.text) || (listener.id && scene.lines[index - 1]?.speaker === listener.id)) {
           emit(line, `${speaker.name}'s line to ${listener.name} exceeds ${entry.maxWords} words.`);
         }
       }
@@ -233,21 +239,19 @@ function dialogueChecks(type, entry, scene, resolve, find, matches, emit) {
   }
 }
 
-function paragraphChecks(type, entry, scene, resolve, characters, find, emit) {
+function paragraphChecks(type, entry, scene, resolve, characters, find, emit, { names, namedIds }) {
   const character = resolve(entry.character);
-  const subjects = (entry.subjects || []).map((name) => namePattern(resolve(name).name));
-  const permitted = (entry.permitted || []).map((name) => resolve(name).name);
-  const others = type === "unwantedDesire"
-    ? characters.filter(({ name }) => name !== character.name && !permitted.includes(name)).map(({ name }) => namePattern(name))
-    : [];
-  const mention = character && namePattern(character.name);
+  const subjects = (entry.subjects || []).map(resolve);
+  const permitted = (entry.permitted || []).map(resolve);
+  const permittedIds = new Set(permitted.map(({ id }) => id).filter(Boolean));
   const pov = narrates(scene, character);
-  const permittedNames = permitted.map(namePattern);
   for (const paragraph of scene.paragraphs) {
     const { text } = paragraph;
-    const named = mention?.test(text);
+    const named = Boolean(character) && names(character, text);
     const narration = pov ? paragraph.segments.filter((segment) => segment.scope === "narration" && segment.text.trim()) : [];
-    const subject = subjects.some((pattern) => pattern.test(text));
+    const subject = subjects.some((name) => names(name, text));
+    // Another registry character, not this one and not permitted, named in the paragraph by name or alias.
+    const other = type === "unwantedDesire" && [...namedIds(text)].some((id) => id !== character.id && !permittedIds.has(id));
     const first = (patterns, value = text) => {
       for (const pattern of patterns) {
         const match = find(pattern, value);
@@ -272,17 +276,17 @@ function paragraphChecks(type, entry, scene, resolve, characters, find, emit) {
       }
       case "secretStated": {
         const message = `Keep ${character.name}'s secret implicit.`;
-        const hasSubject = narration.some((segment) => subjects.some((pattern) => pattern.test(segment.text)));
-        const claim = (named || hasSubject) && first(entry.claims);
+        // A subject ("the king", "she") anywhere in the paragraph, in any chapter: another narrator can state the secret too.
+        const claim = (named || subject) && first(entry.claims);
         if (claim) report(message, claim);
         else reportNarration(message, entry.firstPerson);
         break;
       }
       case "unwantedDesire": {
         const message = `Check who ${character.name}'s desire is directed toward.`;
-        const match = named && others.some((pattern) => pattern.test(text)) && first(entry.desire);
+        const match = named && other && first(entry.desire);
         if (match) report(message, match);
-        else if (!permittedNames.some((pattern) => pattern.test(text))) reportNarration(message, entry.desire);
+        else if (!permitted.some((name) => names(name, text))) reportNarration(message, entry.desire);
         break;
       }
       case "loreViolation": {
@@ -300,8 +304,16 @@ export function evaluateCharacterChecks(root, project, checks, scenes, selected,
   const readPresence = checks.some(({ type }) => ["registerShift", "titleAsAddress"].includes(type));
   const chapterNumbers = new Set([...characterChapters, ...selected.map(({ chapter }) => chapter)]);
   const selectedIds = new Set(selected.map(({ id }) => id));
+  // Character names match the registry name or any alias (as speaker attribution does); other names match as written.
+  const namedCache = new Map();
+  const namedIds = (text) => {
+    if (!namedCache.has(text)) namedCache.set(text, namedCharacterIds(text, characters));
+    return namedCache.get(text);
+  };
+  const names = (character, text) => character?.id ? namedIds(text).has(character.id) : Boolean(character?.name) && namePattern(character.name).test(text);
+  const matchers = { names, namedIds };
   const contexts = scenes.filter(({ chapter }) => chapterNumbers.has(chapter))
-    .map((scene) => sceneContext(root, project, scene, prepare(scene), resolve, readPresence));
+    .map((scene) => sceneContext(root, project, scene, prepare(scene), resolve, readPresence, names));
   const findings = [];
   for (const { type, entry, index, id, severity } of checks) {
     const chapterTic = type === "voice" && entry.kind === "tic";
@@ -334,9 +346,9 @@ export function evaluateCharacterChecks(root, project, checks, scenes, selected,
     };
     if (type === "voice") voiceFindings(entry, eligible, resolve(entry.name), find, emit);
     else if (["mechanicContradiction", "secretStated", "unwantedDesire", "loreViolation"].includes(type)) {
-      for (const scene of eligible) paragraphChecks(type, entry, scene, resolve, characters, find, emit);
+      for (const scene of eligible) paragraphChecks(type, entry, scene, resolve, characters, find, emit, matchers);
     } else {
-      for (const scene of eligible) dialogueChecks(type, entry, scene, resolve, find, matches, emit);
+      for (const scene of eligible) dialogueChecks(type, entry, scene, resolve, find, matches, emit, matchers);
     }
   }
   return findings;

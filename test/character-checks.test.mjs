@@ -23,7 +23,7 @@ const cli = (root, ...args) => spawnSync(process.execPath, [resolve("scripts/wea
   encoding: "utf8", env: authorEnv()
 });
 
-function fixture(t, checks, scenes, { commit = false } = {}) {
+function fixture(t, checks, scenes, { commit = false, aliases = {} } = {}) {
   const root = mkdtempSync(join(tmpdir(), "weaver-character-checks-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const project = commit
@@ -35,7 +35,7 @@ function fixture(t, checks, scenes, { commit = false } = {}) {
   const configure = (document) => writeFileSync(join(quality, "character-checks.json"), JSON.stringify(document));
   writeFileSync(join(quality, "rules.json"), JSON.stringify({ version: 1, rules: [] }));
   writeFileSync(join(root, "world-bible", "characters.json"), JSON.stringify({
-    version: 1, characters: ["Mira", "Neri", "Sela"].map((name) => ({ id: name.toLowerCase(), name, aliases: [], pov: name === "Mira" }))
+    version: 1, characters: ["Mira", "Neri", "Sela"].map((name) => ({ id: name.toLowerCase(), name, aliases: aliases[name] ?? [], pov: name === "Mira" }))
   }));
   const paths = scenes.map(({ prose, pov, chapter = 1, scene = 1, present }) => {
     const path = join(root, "manuscript", `chapter-${chapter}`, `scene-${scene}`, "scene.md");
@@ -144,6 +144,28 @@ test("presence may come from the scene outline and case-sensitive patterns still
     { chapter: 2, present: "Neri", prose: speak("Warden, move.") }
   ]);
   assert.deepEqual(runRules(root, project).findings.map(({ scene_id, matched_text }) => [scene_id, matched_text]), [["1-1", "Warden"]]);
+});
+
+test("names match registry aliases, and presence also comes from the narrator and the scene documentation", (t) => {
+  // Before 0.3.5 the checks matched only the registry name, so a book that calls her "Nee" or never names its narrator was missed.
+  const { root, project } = fixture(t, {
+    titleAsAddress: [{ character: "Neri", title: "Warden", from: 1 }],
+    loreViolation: [{ subjects: ["Neri"], pattern: "rose again", note: "Final." }],
+    unwantedDesire: [{ character: "Mira", permitted: ["Neri"], desire: ["longs"] }],
+    secretStated: [{ character: "Mira", subjects: ["the old one"], claims: ["ageless"], firstPerson: ["I am ageless"] }]
+  }, [
+    { prose: `Nee waited.\n\n${speak("Ready, Warden?", "Sela")}` },
+    { scene: 2, pov: "Neri", prose: speak("Warden, move.", "Sela") },
+    { scene: 3, prose: speak("Warden, move.", "Sela") },
+    { scene: 4, prose: speak("Warden, move.", "Sela") },
+    { chapter: 2, pov: "Sela", prose: "Nee rose again.\n\nCaptain longs for Neri Sela.\n\nSela knew the old one was ageless." }
+  ], { aliases: { Mira: ["Captain"], Neri: ["Nee", "Neri Sela"] } });
+  mkdirSync(join(root, "scene-docs"), { recursive: true });
+  writeFileSync(join(root, "scene-docs", "1-3.json"), JSON.stringify({ sceneId: "1-3", present: ["neri"] }));
+  const found = runRules(root, project).findings.map(({ rule_id, scene_id, paragraph }) => `${rule_id.split("/")[1]} ${scene_id}:${paragraph}`);
+  // Alias, narrator and scene documentation each make Neri present; 1-4 has none of them. "Sela" inside the permitted
+  // "Neri Sela" is not another person. The secret is caught in Sela's chapter, not only in Mira's own.
+  assert.deepEqual(found.sort(), ["loreViolation 2-1:1", "secretStated 2-1:3", "titleAsAddress 1-1:2", "titleAsAddress 1-2:1", "titleAsAddress 1-3:1"]);
 });
 
 test("planted hit disappears when its check is disabled", (t) => {
