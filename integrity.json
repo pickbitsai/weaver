@@ -1,7 +1,7 @@
 {
   "$schema": "https://pickbits.ai/schemas/weaver/integrity-1.json",
-  "generator": "PickBits Weaver 0.3.5",
-  "version": "0.3.5",
+  "generator": "PickBits Weaver 0.3.6",
+  "version": "0.3.6",
   "files": {
     "LICENSE": "3954ad2ee7d56cfda60326c71dcfd3d7edd79a44727f51b5ca5e4b7c33b8c6d6",
     "NOTICE": "83abe7f22edf5a06f7b4814e8b4b4b124e1b612bd81dd4c6542c0b119fab4976",
@@ -31,7 +31,7 @@
     "docs/codex-host.md": "cc08dfcce3ea25ee1164656cd2f8619f06462ea39f9f590b3b4011b4735940e2",
     "engine/backup-worker.mjs": "98d3ab4eab79ffa274cbf063e160e96d65a15595ae4be5cdc258aeebd18b8023",
     "engine/backup.mjs": "89a438c55d93d635093d6be733ff653fe9ca5dd7b1233f595f5117d685c1a4aa",
-    "engine/changes.mjs": "6502c4e36d9bd1c13f2db213c66cf5401fc97909735af4a5305cc8229add0d83",
+    "engine/changes.mjs": "e4ad931b75bc673072290b07c27e3a1d3f25e21081cf83530e84b58eec810cbd",
     "engine/character-checks.mjs": "64dd9bc91e1f9be2b22a026e13bb4eda5756e92bfbe9774fed26a6fd0ae011f8",
     "engine/characters.mjs": "1d8cc8e621e1d2b42ab81ff787be1df0648c5e852e4256dccc8dc2f7d4f0e166",
     "engine/codex-patch.mjs": "4e1d654fe925d985140339ab5d41edb71c827ab6bc2a02f0a59caecda67680d2",
@@ -65,7 +65,7 @@
     "engine/studio.mjs": "6c02f758290393463d14001e5b494828f1c3998cf3112c1bb4c887414622a841",
     "engine/voice.mjs": "8ada191f3cd112a10815a1df5be5ffa0e5c8d7c4a288fd77d0461f9e96b31d67",
     "loop.manifest.json": "340b33bb8b03c60ce4997b9182baa18435fc3d6716d660ea8d15ae466663abc0",
-    "package.json": "c601c5ebbb2c9a3aa0e2a3a0b0eec7fb476f9b037d2a4a7eac9d1d2aaf4032e9",
+    "package.json": "a20457d93b5a1fe8fc4339153584d51adad8beed58b1ee309635cb950e2560b2",
     "prompts/architect.md": "51ed331812edfb4801fd60948293eb40f960a2735d949376d80488dc1c3724e4",
     "prompts/reviewers/continuity.md": "b3e77bcfcfb8433e71ba7c5028962d5ca9882989c05eadfa204effc54573273b",
     "prompts/reviewers/critic.md": "9a921c7d05a0656d67a8f31f27e06af87842afc223b8646c64db6de291897f7d",

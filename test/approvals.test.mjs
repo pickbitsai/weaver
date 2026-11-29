@@ -75,7 +75,7 @@ test("changes and approve commit only one chapter, recompute words, add trailer,
     const show = git(root, ["show", "--format=%B", "--name-only", "HEAD"], { GIT_CONFIG_GLOBAL: globalConfig });
     assert.equal(show.status, 0, show.stderr);
     assert.match(show.stdout, /Approve chapter 1: Opening pass/);
-    assert.match(show.stdout, /Approved-with: PickBits Weaver 0\.3\.5/);
+    assert.match(show.stdout, /Approved-with: PickBits Weaver 0\.3\.6/);
     assert.match(show.stdout, /manuscript[\\/]chapter-01[\\/]scene-01[\\/]scene\.md/);
     assert.doesNotMatch(show.stdout, /chapter-02/);
     assert.equal(git(root, ["config", "--local", "--get", "user.name"], { GIT_CONFIG_GLOBAL: globalConfig }).stdout.trim(), "Author");
@@ -212,6 +212,32 @@ test("undo creates a revert commit, preserves approval history, restores prose, 
     result = run(root, ["undo", "--root", root]);
     assert.equal(result.status, 1);
     assert.match(result.stderr + result.stdout, /pending changes/i);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("undo ignores Weaver's own working files and steps back one approval at a time", () => {
+  const root = book({ baseline: true });
+  try {
+    const path = scenePath(root);
+    const original = readFileSync(path, "utf8").replace(/\r\n/gu, "\n");
+    const first = original.replace("different state.", "first approved state.");
+    writeFileSync(path, first);
+    assert.equal(run(root, ["approve", "--root", root, "--chapter", "1"]).status, 0);
+    const approvedFirst = readFileSync(path, "utf8").replace(/\r\n/gu, "\n"); // approve rewrites the word count
+    const second = approvedFirst.replace("first approved state.", "second approved state.");
+    writeFileSync(path, second);
+    assert.equal(run(root, ["approve", "--root", root, "--chapter", "1"]).status, 0);
+    // A repair leaves packets and proposals under .weaver/; they are Weaver's state, not pending book changes.
+    mkdirSync(join(root, ".weaver", "packets"), { recursive: true });
+    writeFileSync(join(root, ".weaver", "packets", "abc.json"), "{}\n");
+    let result = run(root, ["undo", "--root", root]);
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.equal(readFileSync(path, "utf8").replace(/\r\n/gu, "\n"), approvedFirst);
+    result = run(root, ["undo", "--root", root]);
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.equal(readFileSync(path, "utf8").replace(/\r\n/gu, "\n"), original);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

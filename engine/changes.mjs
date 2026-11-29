@@ -301,14 +301,17 @@ export function rejectChapter(root, project, chapter = null) {
 }
 
 export function undoApproval(root) {
-  if (gitStatusAll(root).length) throw new Error("There are pending changes. Approve or reject them first.");
-  const log = git(root, ["log", "--format=%H%x00%s", "--all"], { stdio: ["ignore", "pipe", "pipe"] });
+  // Weaver's own working files (repair packets, proposals) are not book changes, so they never block an undo.
+  if (gitStatusAll(root).some(({ path }) => !path.startsWith(".weaver/"))) throw new Error("There are pending changes. Approve or reject them first.");
+  const log = git(root, ["log", "--format=%H%x00%s%x00%b%x1e", "--all"], { stdio: ["ignore", "pipe", "pipe"] });
   if (log.status !== 0) throw new Error("could not read the book's approval history");
-  const entries = log.stdout.split("\n").filter(Boolean).map((line) => {
-    const [sha, subject] = line.split("\0");
-    return { sha, subject };
+  const entries = log.stdout.split("\x1e").map((record) => record.replace(/^\s+/u, "")).filter(Boolean).map((record) => {
+    const [sha, subject, body = ""] = record.split("\0");
+    return { sha, subject, body };
   });
-  const approval = entries.find((entry) => approvalDetails(entry.subject));
+  // Each undo steps back one more approval: one a later undo already reverted is skipped.
+  const reverted = new Set(entries.flatMap(({ body }) => [...body.matchAll(/This reverts commit ([0-9a-f]{40})/gu)].map((match) => match[1])));
+  const approval = entries.find((entry) => approvalDetails(entry.subject) && !reverted.has(entry.sha));
   if (!approval) throw new Error("There is no approval to undo.");
   const result = git(root, ["revert", "--no-commit", approval.sha], { stdio: ["ignore", "pipe", "pipe"] });
   if (result.status !== 0) {
