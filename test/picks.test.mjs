@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import { approvalHistory } from "../engine/changes.mjs";
 import { collectFindings } from "../engine/findings.mjs";
@@ -104,6 +105,20 @@ test("accepting chapter A leaves chapter B's picks proposal fresh and acceptable
   assert.ok(acceptProposal(root, project, 1).id);
   assert.equal(proposalIsStale(readProposal(root, 2), repairInputs(root, project, 2)), false);
   assert.ok(acceptProposal(root, project, 2).id);
+});
+
+test("picks progress reports rulings and every checked chapter without changing the result", (t) => {
+  const context = twoChapters(t);
+  const { root, project, picks } = context;
+  const input = picksFile(context, picks);
+  const progress = [];
+  const result = importPicks(root, project, input, { dryRun: true, onProgress: (event) => progress.push(event) });
+  assert.deepEqual(progress, [
+    { stage: "rulings" },
+    { chapter: 1, index: 1, total: 2 },
+    { chapter: 2, index: 2, total: 2 }
+  ]);
+  assert.deepEqual(result, importPicks(root, project, input, { dryRun: true }));
 });
 
 test("saving a ruling on chapter A leaves chapter B's picks proposal fresh and acceptable", (t) => {
@@ -292,7 +307,21 @@ test("the CLI previews picks under an AI host and reserves import for the author
   assert.equal(readProposal(root, 1), null);
   const accepted = cli(root, args);
   assert.equal(accepted.status, 0, accepted.stderr || accepted.stdout);
+  assert.equal(accepted.stderr, "Checking chapter 1 (1 of 1)…\n");
   assert.equal(JSON.parse(accepted.stdout).chapters[0].ready, 2);
+});
+
+test("CLI picks check writes chapter progress to stderr and preserves JSON stdout", (t) => {
+  const context = twoChapters(t);
+  const { root, project, picks } = context;
+  const input = picksFile(context, picks);
+  const file = join(root, "picks.json");
+  writeFileSync(file, JSON.stringify(input));
+  const expected = importPicks(root, project, input, { dryRun: true });
+  const preview = cli(root, ["picks", "check", file, "--json"]);
+  assert.equal(preview.status, 0, preview.stderr || preview.stdout);
+  assert.equal(preview.stderr, "Checking chapter 1 (1 of 2)…\nChecking chapter 2 (2 of 2)…\n");
+  assert.equal(preview.stdout, JSON.stringify(expected, null, 2) + "\n");
 });
 
 test("doctor catches pre-0.3.7 guard files and hooks install restores the new rules", (t) => {
@@ -337,9 +366,16 @@ test("Studio accepts a picks body over 1 MiB only on its picks route and shows i
   assert.equal(foreign.status, 403);
   assert.match((await foreign.json()).error, /only available from the local studio page/u);
   const imported = await post("/api/picks");
-  const report = await imported.json();
-  assert.equal(imported.status, 200, report.error);
-  assert.equal(report.chapters[0].ready, 2);
+  assert.equal(imported.status, 202);
+  assert.deepEqual(await imported.json(), { message: "Import started." });
+  const deadline = Date.now() + 30_000;
+  let report;
+  do {
+    report = await (await fetch(base + "/api/picks/current")).json();
+    if (report.state !== "running") break;
+    await delay(50);
+  } while (Date.now() < deadline);
+  assert.equal(report.state, "done", JSON.stringify(report));
   assert.match(report.message, /Chapter 1: 2 edits ready/u);
   assert.equal(readProposal(root, 1).note, "Imported from the studio.");
   const oversized = await post("/api/rulings");

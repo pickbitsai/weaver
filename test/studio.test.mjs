@@ -6,12 +6,19 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { Worker } from "node:worker_threads";
 import { initializeProject } from "../engine/init.mjs";
 import { importBook } from "../engine/import.mjs";
 import { recordImportBaseline } from "../engine/changes.mjs";
+import { collectFindings } from "../engine/findings.mjs";
+import { extractProse } from "../engine/manuscript.mjs";
+import { importPicks, picksSummary } from "../engine/picks.mjs";
 import { readProject } from "../engine/project.mjs";
+import { repairParagraphs } from "../engine/repair.mjs";
 import { seedCharacters } from "../engine/characters.mjs";
 import { startStudio } from "../engine/studio.mjs";
+import { git as fixtureGit, makeBook } from "./helpers/book.mjs";
 
 const ROOT = resolve(".");
 const HOST = join(ROOT, "test", "fixtures", "fake-host.mjs");
@@ -40,8 +47,8 @@ function book(mode = "review-triage") {
   return root;
 }
 
-async function studio(root) {
-  const server = await startStudio({ root, port: 0 });
+async function studio(root, options) {
+  const server = await startStudio({ root, port: 0, ...options });
   assert.equal(server.address().address, "127.0.0.1");
   const base = `http://127.0.0.1:${server.address().port}`;
   const get = (path) => fetch(`${base}${path}`);
@@ -49,7 +56,137 @@ async function studio(root) {
   return { server, base, get, post };
 }
 
-function close(server) { return new Promise((ready) => server.close(ready)); }
+async function close(server) {
+  await new Promise((ready) => server.close(ready));
+  assert.equal(server.listening, false);
+}
+
+function picksInput(project, picks = []) {
+  return { schema: "weaver.picks/v1", project_id: project.project_id, made_at: "2026-01-02T03:04:05Z", made_by: "Synthetic review", picks };
+}
+
+function workerScript(source) {
+  return new URL("data:text/javascript," + encodeURIComponent(source));
+}
+
+async function waitForPicks(app, ready) {
+  const deadline = Date.now() + 30_000;
+  let status;
+  do {
+    const response = await app.get("/api/picks/current");
+    assert.equal(response.status, 200);
+    status = await response.json();
+    if (ready(status)) return status;
+    await delay(50);
+  } while (Date.now() < deadline);
+  assert.fail("Timed out waiting for picks status: " + JSON.stringify(status));
+}
+
+test("Studio reports multi-chapter picks progress, locks writes, and restores the finished import after restart", async (t) => {
+  const { root, project, paths, bytes } = makeBook(t);
+  writeFileSync(paths[2], bytes[2].replace("quiet", "murky"));
+  fixtureGit(root, "add", "--", paths[2]);
+  fixtureGit(root, "commit", "-qm", "Add a finding in chapter two", "-m", "Approved-with: PickBits Weaver");
+  const picks = picksInput(project, collectFindings(root, project, { all: true }).findings.map((finding) => {
+    const { chapter, paragraph, scene_id, id } = finding;
+    const prose = extractProse(readFileSync(chapter === 1 ? paths[0] : paths[2], "utf8"));
+    const before = repairParagraphs(prose)[paragraph - 1];
+    return { decision: "fix", scene_id, paragraph, before, after: before.replace("murky", "clear"), finding_ids: [id] };
+  }));
+  const { dry_run, ...expected } = importPicks(root, project, picks, { dryRun: true });
+  assert.equal(expected.chapters.length, 2);
+  const gate = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+  const release = () => { Atomics.store(gate, 0, 1); Atomics.notify(gate, 0); };
+  const recordPath = join(root, ".weaver", "picks", "last-import.json");
+  let workerExited;
+  const app = await studio(root, {
+    createPicksWorker(url, { workerData }) {
+      const source = `
+        import { parentPort, workerData } from "node:worker_threads";
+        const send = parentPort.postMessage.bind(parentPort);
+        parentPort.postMessage = (event) => {
+          send(event);
+          if (event.progress?.index === 1) Atomics.wait(workerData.gate, 0, 0);
+        };
+        await import(${JSON.stringify(url.href)});
+      `;
+      const worker = new Worker(workerScript(source), { workerData: { ...workerData, gate } });
+      workerExited = new Promise((ready) => worker.once("exit", ready));
+      return worker;
+    }
+  });
+  let finished;
+  try {
+    const started = await app.post("/api/picks", { picks });
+    assert.equal(started.status, 202);
+    assert.deepEqual(await started.json(), { message: "Import started." });
+    const running = await waitForPicks(app, (status) => status.progress || status.state !== "running");
+    assert.equal(running.state, "running", JSON.stringify(running));
+    assert.deepEqual(running.progress, { chapter: 1, index: 1, total: 2 });
+    assert.ok(running.started_at);
+    for (const route of ["/api/picks", "/api/approve", "/api/rulings", "/api/reject", "/api/undo",
+      "/api/jobs", "/api/state/accept", "/api/proposals/accept", "/api/proposals/reject"]) {
+      const response = await app.post(route, route === "/api/picks" ? { picks } : { chapter: 1 });
+      assert.equal(response.status, 409, route);
+      assert.deepEqual(await response.json(), { error: "A picks import is running. Wait for it to finish." });
+    }
+    release();
+    finished = await waitForPicks(app, (status) => status.state !== "running");
+    assert.equal(finished.state, "done", JSON.stringify(finished));
+    assert.equal(finished.started_at, running.started_at);
+    assert.deepEqual(finished.progress, { chapter: 2, index: 2, total: 2 });
+    assert.equal(finished.message, picksSummary(expected));
+    const record = JSON.parse(readFileSync(recordPath, "utf8"));
+    assert.equal(record.state, "done");
+    assert.equal(record.message, finished.message);
+    assert.ok(Number.isFinite(Date.parse(record.finished_at)));
+    assert.deepEqual(record.result, expected);
+    assert.equal((await app.post("/api/picks", { picks: {} })).status, 400);
+  } finally {
+    release();
+    await close(app.server);
+    await workerExited;
+  }
+  const restarted = await studio(root);
+  try {
+    const restored = await (await restarted.get("/api/picks/current")).json();
+    assert.deepEqual(restored, finished);
+  } finally { await close(restarted.server); }
+});
+
+test("Studio rejects malformed picks immediately without starting a worker", async (t) => {
+  const { root, project } = makeBook(t);
+  const app = await studio(root, { createPicksWorker: () => assert.fail("Invalid picks started a worker") });
+  try {
+    const invalid = await app.post("/api/picks", { picks: picksInput(project, [{ decision: "fix" }]) });
+    assert.equal(invalid.status, 400);
+    assert.deepEqual(await invalid.json(), { error: "Pick 1 needs one or more finding_ids." });
+    assert.deepEqual(await (await app.get("/api/picks/current")).json(),
+      { state: "idle", started_at: null, progress: null, message: null, error: null });
+    assert.equal(existsSync(join(root, ".weaver", "picks", "last-import.json")), false);
+  } finally { await close(app.server); }
+});
+
+test("Studio releases the picks write lock when a worker throws or exits without a result", async (t) => {
+  const { root, project } = makeBook(t);
+  const failures = [
+    ['throw new Error("Synthetic worker failure.");', "Synthetic worker failure."],
+    ["process.exit(0);", "Picks import worker exited before reporting a result (code 0)."]
+  ];
+  const app = await studio(root, { createPicksWorker: () => new Worker(workerScript(failures[0][0])) });
+  try {
+    while (failures.length) {
+      const started = await app.post("/api/picks", { picks: picksInput(project) });
+      assert.equal(started.status, 202);
+      await started.json();
+      const status = await waitForPicks(app, (current) => current.state !== "running");
+      const [, error] = failures.shift();
+      assert.equal(status.state, "failed");
+      assert.equal(status.error, error);
+      assert.equal((await app.post("/api/picks", { picks: {} })).status, 400);
+    }
+  } finally { await close(app.server); }
+});
 
 test("Jobs host selector defaults to the project and passes Codex to the job", async () => {
   const root = book();

@@ -5,6 +5,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Worker } from "node:worker_threads";
 import { approveChapter, approvalHistory, describePendingChanges, pendingChanges, rejectChapter, undoApproval } from "./changes.mjs";
 import { loadCharacters, characterKebabCase } from "./characters.mjs";
 import { runDoctor } from "./doctor.mjs";
@@ -13,10 +14,11 @@ import { collectFindings } from "./findings.mjs";
 import { GENERATOR } from "./identity.mjs";
 import { bookGitPrefix } from "./git-paths.mjs";
 import { loadScenes } from "./manuscript.mjs";
-import { readProject } from "./project.mjs";
+import { readJson, readProject } from "./project.mjs";
 import { parseEscapedProse } from "./prose.mjs";
 import { readRulings, saveRuling } from "./rulings.mjs";
-import { importPicks, picksSummary } from "./picks.mjs";
+import { picksSummary, validatePicks } from "./picks.mjs";
+import { writeRecord } from "./records.mjs";
 import { acceptNarrativeState, narrativeStateStatus, readFactsLedger, statePath } from "./state.mjs";
 import { attributeDialogue } from "./voice.mjs";
 import { loadRules, ruleScopeDescription } from "./rules.mjs";
@@ -301,7 +303,7 @@ async function requestJson(request, maxBytes = 8192) {
   try { return JSON.parse(size ? Buffer.concat(chunks, size).toString("utf8") : "{}"); } catch { throw new Error("The request must contain valid JSON."); }
 }
 
-export async function startStudio({ root = process.cwd(), port = null } = {}) {
+export async function startStudio({ root = process.cwd(), port = null, createPicksWorker = (url, options) => new Worker(url, options) } = {}) {
   root = resolve(root);
   dropGitOverrides(process.env); // Approvals and backups made from the studio use the book's own Git settings, whoever started it.
   applyBackupGitEnv(process.env); // Git's home and settings folders come from this computer's user account, whoever started the studio.
@@ -309,6 +311,48 @@ export async function startStudio({ root = process.cwd(), port = null } = {}) {
   const selectedPort = port === null ? project.studio_port ?? project.studio?.port ?? 4187 : Number(port);
   if (!Number.isInteger(selectedPort) || selectedPort < 0 || selectedPort > 65535) throw new Error("Studio port must be an integer from 0 to 65535.");
   let currentJob = null;
+  const picksRecord = join(root, ".weaver", "picks", "last-import.json");
+  const idlePicks = { state: "idle", started_at: null, progress: null, message: null, error: null };
+  let currentPicks = null;
+  function picksStatus() {
+    if (currentPicks) return currentPicks;
+    try {
+      const { state, started_at, progress, message, error } = readJson(picksRecord);
+      return { state, started_at, progress, message, error };
+    } catch (error) {
+      if (error.code === "ENOENT") return idlePicks;
+      return { ...idlePicks, state: "failed", error: localMessage(error.message, root) };
+    }
+  }
+  function picksAreRunning(response) {
+    if (currentPicks?.state !== "running") return false;
+    json(response, 409, { error: "A picks import is running. Wait for it to finish." });
+    return true;
+  }
+  function startPicks(picks, note) {
+    const worker = createPicksWorker(new URL("./picks-worker.mjs", import.meta.url), { workerData: { root, picks, note } });
+    const status = { ...idlePicks, state: "running", started_at: new Date().toISOString() };
+    currentPicks = status;
+    function finish(result, error = null) {
+      if (status.state !== "running") return;
+      status.state = error ? "failed" : "done";
+      status.message = result ? picksSummary(result) : null;
+      status.error = error ? localMessage(error, root) : null;
+      try {
+        writeRecord(picksRecord, { ...status, finished_at: new Date().toISOString(), result });
+      } catch (error) {
+        status.state = "failed";
+        status.message = null;
+        status.error = localMessage(`Could not save picks import status: ${error.message}`, root);
+      }
+    }
+    worker.on("message", ({ progress, result }) => {
+      if (progress?.chapter !== undefined) status.progress = progress;
+      if (result) finish(result);
+    });
+    worker.on("error", (error) => finish(null, error.message || "Picks import worker failed."));
+    worker.on("exit", (code) => finish(null, `Picks import worker exited before reporting a result (code ${code}).`));
+  }
   let boundPort = selectedPort;
   const server = createServer(async (request, response) => {
     const raw = request.url || "";
@@ -317,6 +361,7 @@ export async function startStudio({ root = process.cwd(), port = null } = {}) {
     try { path = new URL(raw, `http://127.0.0.1:${boundPort}`).pathname; } catch { send(response, 404, "text/plain; charset=utf-8", "Page not found."); return; }
     if (request.method === "GET") {
       if (path === "/api/health") { json(response, 200, { service: "pickbits-weaver-studio", generator: GENERATOR, book: project.project_id }); return; }
+      if (path === "/api/picks/current") { json(response, 200, picksStatus()); return; }
       if (path === "/api/jobs/current") { json(response, 200, currentJob ? { kind: currentJob.kind, host: currentJob.host, started_at: currentJob.started_at, state: currentJob.state, log_tail: currentJob.log_tail.slice(-40), ...(currentJob.kind === "book" ? { run: latestBookRun(root) } : {}) } : { kind: null, started_at: null, state: null, log_tail: [] }); return; }
       if (path === "/report.html") {
         // The whole-book report leaves only for the local studio page (a rebound host name gets nothing).
@@ -337,15 +382,18 @@ export async function startStudio({ root = process.cwd(), port = null } = {}) {
     }
     if (request.method !== "POST" || !new Set(["/api/picks", "/api/rulings", "/api/approve", "/api/reject", "/api/undo", "/api/jobs", "/api/state/accept", "/api/proposals/accept", "/api/proposals/reject"]).has(path)) { send(response, 404, "text/plain; charset=utf-8", "Page not found."); return; }
     if (!validPost(request, boundPort)) { json(response, 403, { error: "This action is only available from the local studio page." }); return; }
+    if (picksAreRunning(response)) { request.resume(); return; }
     try {
       const doctor = runDoctor({ bookRoot: root });
       if (!doctor.ok) { const first = doctor.blocking[0]; json(response, 409, { error: `${first.problem}. ${first.why} ${first.fix}` }); return; }
       const data = await requestJson(request, path === "/api/picks" ? 16 * 1024 * 1024 : undefined);
+      if (picksAreRunning(response)) return;
       const liveProject = readProject(root);
       if (currentJob?.state === "running") { json(response, 409, { error: "A job is already running. Wait for it to finish." }); return; }
       if (path === "/api/picks") {
-        const result = importPicks(root, liveProject, data.picks, { note: data.note || "" });
-        json(response, 200, { ...result, message: picksSummary(result) });
+        const picks = validatePicks(data.picks, liveProject);
+        startPicks(picks, data.note || "");
+        json(response, 202, { message: "Import started." });
       } else if (path === "/api/proposals/accept") {
         const result = acceptProposal(root, liveProject, Number(data.chapter), { edits: data.edits ?? null, note: data.note || "" });
         json(response, 200, { message: result.message });

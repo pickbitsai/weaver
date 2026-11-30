@@ -10,7 +10,7 @@ const isObject = (value) => value !== null && typeof value === "object" && !Arra
 const hasText = (value) => typeof value === "string" && value.trim().length > 0;
 const isoTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/iu;
 
-function validatePicks(input, project) {
+export function validatePicks(input, project) {
   if (typeof input === "string") {
     try { input = JSON.parse(input); }
     catch { throw new Error("The picks file must contain valid JSON."); }
@@ -68,7 +68,7 @@ function validateInPassingOrder(root, project, inputs, edits, rulings) {
   return checked;
 }
 
-export function importPicks(root, project, input, { note = "", dryRun = false } = {}) {
+export function importPicks(root, project, input, { note = "", dryRun = false, onProgress } = {}) {
   const file = validatePicks(input, project);
   const picks_sha256 = sha256(canonicalJson(file));
   const collected = collectFindings(root, project, { all: true });
@@ -104,12 +104,14 @@ export function importPicks(root, project, input, { note = "", dryRun = false } 
     }
   }
 
+  onProgress?.({ stage: "rulings" });
   const { saved, already_recorded, rulings } = saveRulings(root, project, items, { dryRun });
   const chapters = [];
   // Repair inputs reflect the new rulings, including findings cleared by intended or allow.
   const snapshot = chapterEdits.size ? { scenes, rulings, collected: rulings
     ? collectFindings(root, project, { all: true, rulings }) : collected } : null;
   for (const [chapter, edits] of chapterEdits) {
+    onProgress?.({ chapter, index: chapters.length + 1, total: chapterEdits.size });
     const inputs = repairInputs(root, project, chapter, snapshot);
     const checked = validateInPassingOrder(root, project, inputs, edits, rulings);
     const ready = checked.edits.length;

@@ -377,7 +377,12 @@ try {
     if (!dryRun && refuseIfDoctorBlocks(root, command)) process.exitCode = 1;
     else {
       const { project } = projectContext();
-      const result = importPicks(root, project, readFileSync(file, "utf8"), { note: option("--note", ""), dryRun });
+      const result = importPicks(root, project, readFileSync(file, "utf8"), {
+        note: option("--note", ""), dryRun,
+        onProgress: ({ chapter, index, total }) => {
+          if (chapter !== undefined) process.stderr.write(`Checking chapter ${chapter} (${index} of ${total})…\n`);
+        }
+      });
       print(argv.includes("--json") ? result : picksSummary(result));
     }
   } else if (command === "proposals") {
