@@ -432,7 +432,7 @@ function prepareScene(root, project, scene, characters) {
   return paragraphs.filter((paragraph) => paragraph.text.trim());
 }
 
-export function runRulesOnScenes(root, project, allScenes, { sceneIds = null, includeMeasurements = false, characterChapters = [] } = {}) {
+export function runRulesOnScenes(root, project, allScenes, { sceneIds = null, includeMeasurements = false, characterChapters = [], rulings } = {}) {
   const document = loadRules(root);
   const characterChecks = loadCharacterChecks(root);
   const characters = loadCharacters(root).characters;
@@ -471,7 +471,7 @@ export function runRulesOnScenes(root, project, allScenes, { sceneIds = null, in
   }
   findings.push(...evaluateCharacterChecks(root, project, characterChecks, allScenes, scenes, characterChapters, characters,
     (scene) => prepared.get(scene.id) || prepareScene(root, project, scene, characters)));
-  const rulingOptions = { kind: "rule", sourceOf: (finding) => finding.source ?? finding.rule_id, quoteOf: (finding) => finding.excerpt, scenes: allScenes };
+  const rulingOptions = { kind: "rule", sourceOf: (finding) => finding.source ?? finding.rule_id, quoteOf: (finding) => finding.excerpt, scenes: allScenes, rulings };
   const filtered = applyRulings(root, project, findings, rulingOptions);
   const blocking = filtered.findings.filter((finding) => finding.severity === "block").length;
   const warnings = filtered.findings.filter((finding) => finding.severity === "warn").length;

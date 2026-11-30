@@ -2,7 +2,7 @@
 // Copyright 2026 Mark Pickering and PICKBITS LLC. Part of PickBits Weaver.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { approvalHistory } from "../engine/changes.mjs";
@@ -124,9 +124,11 @@ test("re-import makes no rulings commit or duplicate entries and reports picks a
   const firstImport = importPicks(root, project, file);
   const ledgerHead = git(root, "rev-parse", "HEAD");
   const reordered = { picks, made_by: file.made_by, made_at: file.made_at, project_id: file.project_id, schema: file.schema, unrelated: true };
+  const preview = importPicks(root, project, reordered, { dryRun: true });
   const secondImport = importPicks(root, project, JSON.stringify(reordered, null, 2));
   assert.equal(secondImport.picks_sha256, firstImport.picks_sha256);
   assert.equal(secondImport.rulings.already_recorded, 2);
+  assert.deepEqual(preview.rulings, secondImport.rulings);
   assert.equal(git(root, "rev-parse", "HEAD"), ledgerHead);
   acceptProposal(root, project, 1);
   const approvalHead = git(root, "rev-parse", "HEAD");
@@ -238,14 +240,53 @@ test("still_blocking is exactly the list of findings that proposal acceptance re
   });
 });
 
-test("the CLI refuses picks import under an AI host and allows an author", (t) => {
+test("picks check previews the exact import without writing rulings, proposals, or Git history", (t) => {
+  const context = makeBook(t, { severity: "warn" });
+  const { root, project } = context;
+  changeProse(context, 1, "A forbidden trail.\n\nA forbidden gate.\n\nA forbidden tower.");
+  const [edit, unpicked, intended, allowed, remaining] = findings(context);
+  saveRuling(root, project, unpicked, "fix");
+  const input = picksFile(context, [
+    fix(edit, first),
+    fix(edit, first, first.replace("murky", "bright"), "Another fix"),
+    { decision: "intended", finding_ids: [intended.id] },
+    { decision: "allow", finding_ids: [allowed.id] }
+  ]);
+  const rulingPath = join(root, "continuity", "rulings.json");
+  const proposalsPath = join(root, ".weaver", "proposals");
+  const before = readFileSync(rulingPath);
+  const head = git(root, "rev-parse", "HEAD");
+  assert.equal(existsSync(proposalsPath), false);
+  const preview = importPicks(root, project, input, { dryRun: true });
+  assert.equal(preview.dry_run, true);
+  assert.deepEqual(readFileSync(rulingPath), before);
+  assert.equal(existsSync(proposalsPath), false);
+  assert.equal(git(root, "rev-parse", "HEAD"), head);
+  const imported = importPicks(root, project, input);
+  assert.deepEqual(preview.chapters, imported.chapters);
+  assert.deepEqual(preview.rulings, imported.rulings);
+  assert.deepEqual(preview.rulings.saved, { fix: 1, intended: 1, allow: 1 });
+  assert.equal(preview.chapters[0].ready, 1);
+  assert.equal(preview.chapters[0].dropped.length, 1);
+  assert.deepEqual(preview.chapters[0].still_blocking.map((item) => item.finding_id), [remaining.id]);
+});
+
+test("the CLI previews picks under an AI host and reserves import for the author", (t) => {
   const context = makeBook(t);
   const { root } = context;
   mkdirSync(join(root, ".weaver"), { recursive: true });
   const file = join(root, ".weaver", "picks.json");
   writeFileSync(file, JSON.stringify(picksFile(context, firstChapterPicks(context))));
+  const aiEnv = { ...authorEnv(), CODEX_THREAD_ID: "synthetic" };
+  const preview = cli(root, ["picks", "check", file, "--json"], aiEnv);
+  assert.equal(preview.status, 0, preview.stderr || preview.stdout);
+  assert.equal(JSON.parse(preview.stdout).dry_run, true);
+  const plain = cli(root, ["picks", "check", file], aiEnv);
+  assert.equal(plain.status, 0, plain.stderr || plain.stdout);
+  assert.match(plain.stdout, /^Preview only: nothing was saved\.\nRulings an import would save:/u);
+  assert.match(plain.stdout, /To import, the author runs weaver picks import <file> or uses Import picks on the studio page\.\n$/u);
   const args = ["picks", "import", file, "--json"];
-  const refused = cli(root, args, { ...authorEnv(), CODEX_THREAD_ID: "synthetic" });
+  const refused = cli(root, args, aiEnv);
   assert.equal(refused.status, 1);
   assert.match(JSON.parse(refused.stdout).why, /only lets the author/u);
   assert.equal(readProposal(root, 1), null);
@@ -271,7 +312,7 @@ test("doctor catches pre-0.3.7 guard files and hooks install restores the new ru
   assert.equal(installed.status, 0, installed.stderr || installed.stdout);
   const checked = cli(root, ["doctor", "--json"]);
   assert.equal(checked.status, 0, checked.stderr || checked.stdout);
-  assert.match(readFileSync(rulesPath, "utf8"), /"picks".*decision="forbidden"/u);
+  assert.match(readFileSync(rulesPath, "utf8"), /"picks","import"\], decision="forbidden"/u);
 });
 
 test("Studio accepts a picks body over 1 MiB only on its picks route and shows import again", async (t) => {

@@ -181,6 +181,28 @@ for (const marker of AI_HOST_ENV) test(`CLI refuses every author button when ${m
   assert.equal(git(root, "rev-list", "--count", "HEAD"), "1");
 });
 
+test("AI hosts can check picks, and the CLI and shell hooks reserve import for the author", (t) => {
+  const { root } = fixture(t);
+  const env = { ...authorEnv(), CLAUDECODE: "1" };
+  writeFileSync(join(root, "picks.json"), JSON.stringify({
+    schema: "weaver.picks/v1", made_at: "2026-01-02T03:04:05Z", made_by: "Guard fixture", picks: []
+  }));
+  const preview = cli(root, ["picks", "check", "picks.json", "--json"], env);
+  assert.equal(preview.status, 0, preview.stderr || preview.stdout);
+  assert.equal(JSON.parse(preview.stdout).dry_run, true);
+  const imported = cli(root, ["picks", "import", "picks.json", "--json"], env);
+  assert.equal(imported.status, 1, imported.stderr || imported.stdout);
+  assert.match(JSON.parse(imported.stdout).why, /only lets the author/u);
+  const optionFirst = cli(root, ["picks", "--note", "Synthetic note", "import", "picks.json", "--json"], env);
+  assert.equal(optionFirst.status, 1, optionFirst.stderr || optionFirst.stdout);
+  assert.match(JSON.parse(optionFirst.stdout).why, /only lets the author/u);
+  for (const launcher of ["weaver", "npx weaver", "npx.cmd weaver", "node node_modules/@pickbitsai/weaver/scripts/weaver.mjs"]) {
+    allowed(shell(root, `${launcher} picks check picks.json --json`));
+    denied(shell(root, `${launcher} picks import picks.json --json`));
+    denied(shell(root, `${launcher} picks --note "Synthetic note" import picks.json`));
+  }
+});
+
 for (const command of AUTHOR_ONLY_COMMANDS) test(`CLI author environment can run ${command}`, (t) => {
   const { root, base } = fixture(t, command === "import");
   const args = command.split(" ");
@@ -195,16 +217,32 @@ for (const command of AUTHOR_ONLY_COMMANDS) test(`CLI author environment can run
     writeFileSync(join(root, ".weaver", "proposals", "chapter-01.json"), JSON.stringify({ chapter: 1, status: "nothing-to-repair", edits: [], declined: [], dropped_edits: [] }));
     args.push("reject", "--chapter", "1", "--note", "Author reviewed this proposal.");
   }
-  if (command === "picks") {
+  if (command === "picks import") {
     const source = join(base, "picks.json");
     writeFileSync(source, JSON.stringify({ schema: "weaver.picks/v1", made_at: "2026-01-02T03:04:05Z", made_by: "Guard fixture", picks: [] }));
-    args.push("import", source);
+    args.push(source);
   }
   if (command === "release") { acceptNarrativeState(root, readProject(root)); args.push("--id", "guard-test"); }
   if (command === "import") { const source = join(base, "source.md"); writeFileSync(source, "# Chapter 1\n\nAn original scene.\n"); args.push(source); }
   if (command === "backup setup") { const remote = join(base, "backup.git"); assert.equal(spawnSync("git", ["init", "--bare", "-q", remote], { encoding: "utf8", windowsHide: true }).status, 0); args.push("--remote", remote); }
   const result = cli(root, args);
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+});
+
+test("doctor accepts narrow or legacy broad picks rules in both host configurations", (t) => {
+  const context = fixture(t);
+  const claudePath = join(context.root, ".claude", "settings.json");
+  const codexPath = join(context.root, ".codex", "rules", "weaver.rules");
+  const claude = readFileSync(claudePath, "utf8");
+  const codex = readFileSync(codexPath, "utf8");
+  assert.match(claude, /Bash\(npx weaver picks import:\*\)/u);
+  assert.doesNotMatch(claude, / picks:\*/u);
+  assert.match(codex, /"picks","import"\], decision="forbidden"/u);
+  assert.doesNotMatch(codex, /"picks"\], decision="forbidden"/u);
+  assert.equal(check(context, "guardrails-installed").status, "pass");
+  writeFileSync(claudePath, claude.replaceAll(" picks import:*", " picks:*"));
+  writeFileSync(codexPath, codex.replaceAll(',"picks","import"]', ',"picks"]'));
+  assert.equal(check(context, "guardrails-installed").status, "pass");
 });
 
 test("doctor detects each missing guard and disabled hooks, then recovers", (t) => {

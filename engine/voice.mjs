@@ -708,7 +708,7 @@ function pendingLineFilter(lines, scene, pendingScenes) {
   return (line) => changedParagraphs.has(line.paragraph);
 }
 
-export function runVoiceCheck(root, project, { sceneIds = null, pendingScenes = null, scenes: proposedScenes = null } = {}) {
+export function runVoiceCheck(root, project, { sceneIds = null, pendingScenes = null, scenes: proposedScenes = null, rulings } = {}) {
   const characters = loadCharacters(root).characters;
   const scenes = (proposedScenes || loadScenes(root, project)).filter((scene) => !sceneIds || sceneIds.map(String).includes(scene.id));
   const approved = approvedManuscript(root, project);
@@ -783,7 +783,7 @@ export function runVoiceCheck(root, project, { sceneIds = null, pendingScenes = 
     }
     findings.push(finding);
   }
-  const filtered = applyRulings(root, project, findings, { kind: "voice", sourceOf: (finding) => finding.speaker, quoteOf: (finding) => finding.line, scenes });
+  const filtered = applyRulings(root, project, findings, { kind: "voice", sourceOf: (finding) => finding.speaker, quoteOf: (finding) => finding.line, scenes, rulings });
   return { findings: filtered.findings, notes, stale_profiles: staleProfiles, warnings: filtered.findings.length, hash: approved.manuscript_sha256 };
 }
 

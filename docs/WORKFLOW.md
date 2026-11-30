@@ -63,6 +63,11 @@ made in another writing or review tool. It pairs Weaver finding IDs (from
 `weaver findings --json`) with the replacement paragraphs you chose or with
 `intended` and `allow` decisions.
 
+Run `weaver picks check ./my-picks.json --root ./my-book` to preview the rulings,
+ready and dropped edits, and remaining approval blockers without saving anything.
+Assistants can run this check and add `--json` for structured output. The author
+imports the picks when ready.
+
 ```bash
 weaver picks import ./my-picks.json --note "Reviewed the options" --root ./my-book
 ```

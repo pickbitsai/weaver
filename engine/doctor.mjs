@@ -194,7 +194,9 @@ function claudeGuardProblems(root, homeDirectory) {
   if (!hookEntryInstalled(settings.hooks?.PreToolUse, WEAVER_HOOK_COMMANDS.pre)
     || !hookEntryInstalled(settings.hooks?.PostToolUse, WEAVER_HOOK_COMMANDS.post)
     || !hookEntryInstalled(settings.hooks?.PreToolUse, WEAVER_HOOK_COMMANDS.shell, WEAVER_HOOK_COMMANDS.shellMatcher)) problems.push("a required edit or shell hook is missing");
-  if (!Array.isArray(settings.permissions?.deny) || !WEAVER_DENY_RULES.every((rule) => settings.permissions.deny.includes(rule))) problems.push("an author permission rule is missing");
+  const deny = settings.permissions?.deny;
+  if (!Array.isArray(deny) || !WEAVER_DENY_RULES.every((rule) => deny.includes(rule) ||
+    (rule.includes(" picks import:*") && deny.includes(rule.replace(" picks import:*", " picks:*"))))) problems.push("an author permission rule is missing");
   if (settings.permissions?.disableBypassPermissionsMode !== "disable") problems.push("permission bypass has not been disabled");
   return problems;
 }
@@ -211,7 +213,8 @@ function codexGuardProblems(root) {
   } catch { problems.push(".codex/hooks.json is missing or cannot be read"); }
   try {
     const rules = readFileSync(join(root, ".codex", "rules", "weaver.rules"), "utf8");
-    if (!codexRules().split("\n").filter((line) => line.startsWith("prefix_rule")).every((line) => rules.includes(line))) problems.push("an author command rule is missing from .codex/rules/weaver.rules");
+    if (!codexRules().split("\n").filter((line) => line.startsWith("prefix_rule")).every((line) => rules.includes(line) ||
+      (line.includes(',"picks","import"]') && rules.includes(line.replace(',"picks","import"]', ',"picks"]'))))) problems.push("an author command rule is missing from .codex/rules/weaver.rules");
   } catch { problems.push(".codex/rules/weaver.rules is missing or cannot be read"); }
   return problems;
 }

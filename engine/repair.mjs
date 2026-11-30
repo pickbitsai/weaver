@@ -45,7 +45,7 @@ export function repairInputs(root, project, chapter, snapshot = {}) {
   chapter = Number(chapter);
   const scenes = (snapshot.scenes || loadScenes(root, project)).filter((scene) => scene.chapter === chapter);
   if (!scenes.length) throw new Error(`unknown chapter: ${chapter}`);
-  const collected = snapshot.collected || collectFindings(root, project, { chapter, all: true });
+  const collected = snapshot.collected || collectFindings(root, project, { chapter, all: true, rulings: snapshot.rulings });
   const allFindings = [...collected.findings, ...collected.notes].filter((finding) => finding.chapter === chapter);
   const findings = selectRepairFindings(allFindings, project);
   const bible = worldBible(root);
@@ -55,7 +55,7 @@ export function repairInputs(root, project, chapter, snapshot = {}) {
   const repairSettings = project.approve_refuses_on === undefined ? project.repair || {}
     : { repair: project.repair || {}, approve_refuses_on: project.approve_refuses_on };
   const sceneIds = new Set(scenes.map((scene) => scene.id));
-  const rulings = readRulings(root).entries.filter((entry) => sceneIds.has(entry.scene_id));
+  const rulings = (snapshot.rulings ?? readRulings(root).entries).filter((entry) => sceneIds.has(entry.scene_id));
   const hashes = { chapter_prose: chapterProseHash(scenes, chapter), findings: sha256(JSON.stringify(allFindings)),
     rules: fileHash(root, "quality/rules.json"), rulings: sha256(JSON.stringify(rulings)),
     ...(existsSync(join(root, CHARACTER_CHECKS_PATH)) ? { character_checks: fileHash(root, CHARACTER_CHECKS_PATH) } : {}),
@@ -114,14 +114,14 @@ export function applyEditsInMemory(scenes, edits) {
   });
 }
 
-function checkChapter(root, project, scenes) {
-  const rules = runRulesOnScenes(root, project, scenes, { includeMeasurements: true });
-  return { ...rules, findings: [...rules.findings, ...runVoiceCheck(root, project, { scenes }).findings] };
+function checkChapter(root, project, scenes, rulings) {
+  const rules = runRulesOnScenes(root, project, scenes, { includeMeasurements: true, rulings });
+  return { ...rules, findings: [...rules.findings, ...runVoiceCheck(root, project, { scenes, rulings }).findings] };
 }
 
-export function validateRepairEdits(root, project, inputs, answer) {
+export function validateRepairEdits(root, project, inputs, answer, { rulings } = {}) {
   const edits = [];
-  let proposed = checkChapter(root, project, inputs.scenes);
+  let proposed = checkChapter(root, project, inputs.scenes, rulings);
   const dropped_edits = [], occupied = new Set();
   const drop = (edit, why) => dropped_edits.push({ ...edit, why });
   for (const [index, candidate] of answer.edits.entries()) {
@@ -135,7 +135,7 @@ export function validateRepairEdits(root, project, inputs, answer) {
     if (!edit.after.trim() || edit.after !== edit.after.trim() || /\r|\n\s*\n|^\s*---\s*$/mu.test(edit.after)) { drop(edit, "replacement must keep one non-empty paragraph without blank lines or scene separators"); continue; }
     if (edit.after === edit.before) { drop(edit, "the edit changes nothing"); continue; }
     if (edit.word_delta > (project.repair?.max_growth_words ?? 0)) { drop(edit, "word growth exceeds project.repair.max_growth_words"); continue; }
-    const next = checkChapter(root, project, applyEditsInMemory(inputs.scenes, [...edits, edit]));
+    const next = checkChapter(root, project, applyEditsInMemory(inputs.scenes, [...edits, edit]), rulings);
     // Compare each edit with the kept edits so a reduction cannot hide a later increase.
     const regression = blockingRuleRegression(proposed.rules, proposed, next, (finding) => gatesApproval(project, finding));
     if (regression) { drop(edit, `worsens a blocking rule: ${regression}`); continue; }

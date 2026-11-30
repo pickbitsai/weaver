@@ -754,6 +754,7 @@ settings-seal checks.
 | `findings` | Show the triaged queue (`--chapter`, `--all`, `--to-fix`, `--json` supported) |
 | `rule <finding-id>` | Save an author decision (`--decision`, `--note` supported) |
 | `rulings` | List active, lapsed, and resolved decisions (`--json` supported) |
+| `picks check <file>` | Preview rulings and chapter proposals without saving (`--json` supported) |
 | `picks import <file>` | Save author choices as rulings and chapter proposals (`--note`, `--json` supported) |
 | `changes` | Show pending scene edits grouped by chapter (`--json` supported) |
 | `approve` | Save one chapter's pending edits as an approval |

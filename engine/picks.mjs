@@ -51,14 +51,14 @@ function canonicalJson(input) {
     : value);
 }
 
-function validateInPassingOrder(root, project, inputs, edits) {
-  let checked = validateRepairEdits(root, project, inputs, { edits, declined: [] });
+function validateInPassingOrder(root, project, inputs, edits, rulings) {
+  let checked = validateRepairEdits(root, project, inputs, { edits, declined: [] }, { rulings });
   const dropped = [];
   // Keep the passing prefix first so a reduction can make a previously unsafe edit safe.
   while (checked.edits.length) {
     const retry = checked.dropped_edits.filter((edit) => edit.why.startsWith("worsens a blocking rule:"));
     if (!retry.length) break;
-    const next = validateRepairEdits(root, project, inputs, { edits: [...checked.edits, ...retry], declined: [] });
+    const next = validateRepairEdits(root, project, inputs, { edits: [...checked.edits, ...retry], declined: [] }, { rulings });
     if (next.edits.length <= checked.edits.length) break;
     dropped.push(...checked.dropped_edits.filter((edit) => !retry.includes(edit)));
     checked = next;
@@ -68,7 +68,7 @@ function validateInPassingOrder(root, project, inputs, edits) {
   return checked;
 }
 
-export function importPicks(root, project, input, { note = "" } = {}) {
+export function importPicks(root, project, input, { note = "", dryRun = false } = {}) {
   const file = validatePicks(input, project);
   const picks_sha256 = sha256(canonicalJson(file));
   const collected = collectFindings(root, project, { all: true });
@@ -104,17 +104,17 @@ export function importPicks(root, project, input, { note = "" } = {}) {
     }
   }
 
-  const { saved, already_recorded } = saveRulings(root, project, items);
+  const { saved, already_recorded, rulings } = saveRulings(root, project, items, { dryRun });
   const chapters = [];
   // Repair inputs reflect the new rulings, including findings cleared by intended or allow.
-  const snapshot = chapterEdits.size ? { scenes, collected: items.length > already_recorded
-    ? collectFindings(root, project, { all: true }) : collected } : null;
+  const snapshot = chapterEdits.size ? { scenes, rulings, collected: rulings
+    ? collectFindings(root, project, { all: true, rulings }) : collected } : null;
   for (const [chapter, edits] of chapterEdits) {
     const inputs = repairInputs(root, project, chapter, snapshot);
-    const checked = validateInPassingOrder(root, project, inputs, edits);
+    const checked = validateInPassingOrder(root, project, inputs, edits, rulings);
     const ready = checked.edits.length;
     const status = ready ? "ready" : "no-usable-edits";
-    saveProposal(root, { chapter, chapter_prose_sha256: inputs.hashes.chapter_prose, inputs: inputs.hashes,
+    if (!dryRun) saveProposal(root, { chapter, chapter_prose_sha256: inputs.hashes.chapter_prose, inputs: inputs.hashes,
       created_at: new Date().toISOString(), note, findings: inputs.findings, ...checked, status,
       source: "picks", packet_id: null, picks_sha256 });
     const still_blocking = checked.remaining_findings.filter((finding) => gatesApproval(project, finding))
@@ -126,13 +126,14 @@ export function importPicks(root, project, input, { note = "" } = {}) {
       dropped: checked.dropped_edits.map(({ label, scene_id, paragraph, why }) => ({ label, scene_id, paragraph, why })),
       still_blocking });
   }
-  return { picks_sha256, rulings: { saved, already_recorded }, chapters, already_in_book, skipped, not_imported: file.not_imported ?? [] };
+  return { ...(dryRun ? { dry_run: true } : {}), picks_sha256, rulings: { saved, already_recorded }, chapters, already_in_book, skipped, not_imported: file.not_imported ?? [] };
 }
 
 export function picksSummary(result) {
   const { saved, already_recorded } = result.rulings;
   const lines = [
-    "Rulings saved: " + saved.fix + " fix, " + saved.intended + " intended, " + saved.allow + " allow. Already recorded: " + already_recorded + "."
+    ...(result.dry_run ? ["Preview only: nothing was saved."] : []),
+    (result.dry_run ? "Rulings an import would save: " : "Rulings saved: ") + saved.fix + " fix, " + saved.intended + " intended, " + saved.allow + " allow. Already recorded: " + already_recorded + "."
   ];
   for (const { chapter, ready, dropped, still_blocking } of result.chapters) {
     lines.push("Chapter " + chapter + ": " + ready + " edits ready, " + dropped.length + " dropped, " + still_blocking.length + " findings would still block approval");
@@ -143,5 +144,6 @@ export function picksSummary(result) {
   lines.push("Already in the book: " + result.already_in_book.length);
   for (const item of result.not_imported) lines.push("Not imported: " + item.label + " (" + item.kind + ")");
   lines.push("Accept each chapter on the studio's Proposals page, or with weaver proposal accept --chapter N.");
+  if (result.dry_run) lines.push("To import, the author runs weaver picks import <file> or uses Import picks on the studio page.");
   return lines.join("\n");
 }

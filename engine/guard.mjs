@@ -12,7 +12,7 @@ import { GENERATOR } from "./identity.mjs";
 import { backupAfterCommit } from "./backup.mjs";
 
 export const AI_HOST_ENV = ["CLAUDECODE", "CODEX_CI", "CODEX_SESSION_ID", "CODEX_THREAD_ID"];
-export const AUTHOR_ONLY_COMMANDS = ["approve", "reject", "undo", "rule", "proposal", "picks", "state:accept", "release", "import", "guard seal", "backup setup"];
+export const AUTHOR_ONLY_COMMANDS = ["approve", "reject", "undo", "rule", "proposal", "picks import", "state:accept", "release", "import", "guard seal", "backup setup"];
 const authorCommandPattern = AUTHOR_ONLY_COMMANDS.map((command) => command.replaceAll(" ", "\\s+")).join("|");
 const AUTHOR_SHELL_COMMAND = new RegExp(String.raw`(?:^|[\s/\\;&|()])(?:weaver(?:\.cmd)?|[^\s]*weaver\.mjs)\s+(${authorCommandPattern})(?=\s|$|[;&|])`, "iu");
 export const PROTECTED_PATHS = [
@@ -198,6 +198,12 @@ export function shellGuard(payload, depth = 0) {
       const name = executable(tokens[index]);
       if (name.startsWith("git-credential")) return deny(CREDENTIAL_REASON);
       let next = index + 1;
+      if (["weaver", "weaver.mjs"].includes(name) && tokens[next] === "picks") {
+        // The CLI also accepts value options before the picks action.
+        next += 1;
+        while (tokens[next]?.startsWith("--")) next += tokens[next].includes("=") ? 1 : 2;
+        if (tokens[next] === "import") return deny(AUTHOR_REASON);
+      }
       if (name === "git") {
         next = gitCommandIndex(tokens, index);
         const subcommand = tokens[next]?.toLowerCase();

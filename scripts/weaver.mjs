@@ -133,7 +133,9 @@ function refuseIfDoctorBlocks(root, command, { allowHookInstall = false, allowSe
 
 try {
   const root = resolve(option("--root", process.cwd()));
-  const authorCommand = ["guard", "backup"].includes(command) ? `${command} ${argv[0]}` : command;
+  const picksAction = command === "picks" ? positional() : null;
+  const authorCommand = command === "picks" ? `picks ${picksAction}`
+    : ["guard", "backup"].includes(command) ? `${command} ${argv[0]}` : command;
   const refusal = authorCommandRefusal(authorCommand);
   if (refusal) {
     if (argv.includes("--json")) print(refusal);
@@ -370,11 +372,12 @@ try {
     }
   } else if (command === "picks") {
     const file = positional(1);
-    if (positional() !== "import" || !file) throw new Error("usage: weaver picks import <file> [--note text] [--json] [--root directory]");
-    if (refuseIfDoctorBlocks(root, command)) process.exitCode = 1;
+    const dryRun = picksAction === "check";
+    if ((!dryRun && picksAction !== "import") || !file) throw new Error("usage: weaver picks check|import <file> [--json] [--root directory] (import also accepts --note text)");
+    if (!dryRun && refuseIfDoctorBlocks(root, command)) process.exitCode = 1;
     else {
       const { project } = projectContext();
-      const result = importPicks(root, project, readFileSync(file, "utf8"), { note: option("--note", "") });
+      const result = importPicks(root, project, readFileSync(file, "utf8"), { note: option("--note", ""), dryRun });
       print(argv.includes("--json") ? result : picksSummary(result));
     }
   } else if (command === "proposals") {
@@ -580,6 +583,7 @@ Usage:
   weaver repair --chapter N [--run] [--note text]
   weaver proposals [--json]
   weaver proposal accept|reject --chapter N [--edits 1,3] [--note text]
+  weaver picks check <file> [--json] [--root directory]
   weaver picks import <file> [--note text] [--json] [--root directory]
   weaver run --book [--through-chapter N] [--run] [--json]
   weaver findings [--chapter N] [--all] [--to-fix] [--json] [--root directory]
@@ -624,6 +628,7 @@ Usage:
   weaver repair --chapter N [--run] [--note text]
   weaver proposals [--json]
   weaver proposal accept|reject --chapter N [--edits 1,3] [--note text]
+  weaver picks check <file> [--json] [--root directory]
   weaver picks import <file> [--note text] [--json] [--root directory]
   weaver run --book [--through-chapter N] [--run] [--json]
   weaver findings [--chapter N] [--all] [--to-fix] [--json] [--root directory]

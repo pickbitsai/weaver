@@ -11,7 +11,7 @@ export const MAX_QUEUED_JUDGMENTS = 6;
 export const MAX_CRITIC_FAIL_CRAFT = 2;
 const SEVERITY_PRIORITY = { definite: 0, craft: 1, ambiguity: 2, minor: 3 };
 
-function reviewJudgments(root, project, chapter, scenes) {
+function reviewJudgments(root, project, chapter, scenes, rulings) {
   const inputs = reviewInputs(root, project, chapter, scenes);
   const candidates = [];
   const stale = [];
@@ -44,25 +44,25 @@ function reviewJudgments(root, project, chapter, scenes) {
   for (const finding of ordered) {
     if (finding.queued) finding.queued = ++queued <= MAX_QUEUED_JUDGMENTS;
   }
-  const filtered = applyRulings(root, project, ordered, { kind: "judgment", sourceOf: (finding) => finding.lens, quoteOf: (finding) => finding.quote, scenes });
+  const filtered = applyRulings(root, project, ordered, { kind: "judgment", sourceOf: (finding) => finding.lens, quoteOf: (finding) => finding.quote, scenes, rulings });
   for (const finding of filtered.findings) if (finding.ruling === "author wants this fixed") finding.queued = true;
   let visibleQueued = 0;
   for (const finding of filtered.findings) if (finding.queued) finding.queued = ++visibleQueued <= MAX_QUEUED_JUDGMENTS;
   return { judgments: filtered.findings, stale };
 }
 
-export function collectFindings(root, project, { chapter = null, all = false, toFix = false } = {}) {
+export function collectFindings(root, project, { chapter = null, all = false, toFix = false, rulings } = {}) {
   const scenes = loadScenes(root, project);
   const selectedChapters = [...new Set(scenes.map((scene) => scene.chapter))].filter((value) => chapter === null || value === Number(chapter));
   if (chapter !== null && !selectedChapters.length) throw new Error(`unknown chapter: ${chapter}`);
-  const ruleFindings = runRules(root, project).findings;
-  const voiceFindings = runVoiceCheck(root, project).findings;
+  const ruleFindings = runRules(root, project, { rulings }).findings;
+  const voiceFindings = runVoiceCheck(root, project, { rulings }).findings;
   const chapters = selectedChapters.map((number) => {
     const rules = ruleFindings.filter((item) => Number(item.scene_id.split("-")[0]) === number)
       .map((item) => ({ ...item, chapter: number, queued: true, issue: item.message, repair: "Revise the passage to satisfy the rule." }));
     const voices = voiceFindings.filter((item) => Number(item.scene_id.split("-")[0]) === number)
       .map((item) => ({ ...item, chapter: number, queued: true, issue: item.reason, repair: "Revise the line to match the character's established voice." }));
-    const { judgments, stale } = reviewJudgments(root, project, number, scenes);
+    const { judgments, stale } = reviewJudgments(root, project, number, scenes, rulings);
     const notes = judgments.filter((item) => !item.queued);
     let findings = [...rules, ...voices, ...judgments.filter((item) => item.queued)];
     if (toFix) findings = findings.filter((item) => item.ruling === "author wants this fixed");

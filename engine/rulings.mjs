@@ -32,8 +32,7 @@ export function readRulings(root) {
   return document;
 }
 
-export function applyRulings(root, project, findings, { kind, sourceOf, quoteOf, scenes = loadScenes(root, project) } = {}) {
-  const rulings = readRulings(root).entries;
+export function applyRulings(root, project, findings, { kind, sourceOf, quoteOf, scenes = loadScenes(root, project), rulings = readRulings(root).entries } = {}) {
   const visible = [];
   const allowed_blocking = [];
   for (const finding of findings) {
@@ -76,7 +75,7 @@ export function saveRuling(root, project, finding, decision, note = "") {
   return result.entries[0];
 }
 
-export function saveRulings(root, project, items, { subject } = {}) {
+export function saveRulings(root, project, items, { subject, dryRun = false } = {}) {
   const saved = { fix: 0, intended: 0, allow: 0 };
   let already_recorded = 0;
   if (!items.length) return { saved, already_recorded, entries: [] };
@@ -105,6 +104,8 @@ export function saveRulings(root, project, items, { subject } = {}) {
   });
   const total = items.length - already_recorded;
   if (!total) return { saved, already_recorded, entries };
+  const result = { saved, already_recorded, entries, rulings: document.entries };
+  if (dryRun) return result;
   subject ??= `Rulings from picks: ${total} (fix ${saved.fix}, intended ${saved.intended}, allow ${saved.allow})`;
   const path = join(root, RULINGS_FILE);
   ensureIdentity(root, project);
@@ -129,5 +130,5 @@ export function saveRulings(root, project, items, { subject } = {}) {
     throw new Error(`could not ${action}: ${(failure.stderr || failure.stdout || "").trim()}${recovery}`);
   }
   backupAfterCommit(root);
-  return { saved, already_recorded, entries };
+  return result;
 }
