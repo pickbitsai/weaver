@@ -119,6 +119,27 @@ function checkChapter(root, project, scenes, rulings) {
   return { ...rules, findings: [...rules.findings, ...runVoiceCheck(root, project, { scenes, rulings }).findings] };
 }
 
+function movedBlockingFinding(project, before, after, edit) {
+  const atOtherParagraph = (finding) => !measuredUnit(finding) && gatesApproval(project, finding) &&
+    (finding.scene_id !== edit.scene_id || finding.paragraph !== edit.paragraph);
+  const group = ({ rule_id, scene_id, paragraph }) => JSON.stringify([rule_id, scene_id, paragraph]);
+  const counts = new Map();
+  for (const finding of before.filter(atOtherParagraph)) {
+    const location = group(finding);
+    counts.set(location, (counts.get(location) ?? 0) + 1);
+  }
+  for (const finding of after.filter(atOtherParagraph)) {
+    const location = group(finding);
+    const count = counts.get(location) ?? 0;
+    if (count === 0) {
+      const { rule_id, scene_id, paragraph } = finding;
+      return `${rule_id}: this edit would make it flag scene ${scene_id} paragraph ${paragraph} instead. Blocking rules can't be waived by the AI; if this is intended, ask the author to rule on it.`;
+    }
+    counts.set(location, count - 1);
+  }
+  return null;
+}
+
 export function validateRepairEdits(root, project, inputs, answer, { rulings } = {}) {
   const edits = [];
   let proposed = checkChapter(root, project, inputs.scenes, rulings);
@@ -137,7 +158,8 @@ export function validateRepairEdits(root, project, inputs, answer, { rulings } =
     if (edit.word_delta > (project.repair?.max_growth_words ?? 0)) { drop(edit, "word growth exceeds project.repair.max_growth_words"); continue; }
     const next = checkChapter(root, project, applyEditsInMemory(inputs.scenes, [...edits, edit]), rulings);
     // Compare each edit with the kept edits so a reduction cannot hide a later increase.
-    const regression = blockingRuleRegression(proposed.rules, proposed, next, (finding) => gatesApproval(project, finding));
+    const regression = blockingRuleRegression(proposed.rules, proposed, next, (finding) => gatesApproval(project, finding)) ??
+      movedBlockingFinding(project, proposed.findings, next.findings, edit);
     if (regression) { drop(edit, `worsens a blocking rule: ${regression}`); continue; }
     occupied.add(location);
     edits.push(edit);
