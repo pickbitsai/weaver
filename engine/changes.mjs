@@ -9,6 +9,7 @@ import { GENERATOR } from "./identity.mjs";
 import { buildVoiceProfiles, runVoiceCheck } from "./voice.mjs";
 import { backupAfterCommit } from "./backup.mjs";
 import { loadCharacterChecks } from "./character-checks.mjs";
+import { bookGitPrefix, bookStatusRecords } from "./git-paths.mjs";
 
 const SCENE_PATH = /^chapter-(\d+)\/scene-(\d+)\/scene\.md$/u;
 
@@ -23,30 +24,10 @@ function hasHead(root) {
   return git(root, ["rev-parse", "--verify", "HEAD"], { stdio: ["ignore", "pipe", "ignore"] }).status === 0;
 }
 
-function parseStatus(output) {
-  const records = [];
-  const parts = output ? output.split("\0") : [];
-  for (let index = 0; index < parts.length; index += 1) {
-    const entry = parts[index];
-    if (!entry) continue;
-    const status = entry.slice(0, 2);
-    const firstPath = entry.slice(3);
-    if (!firstPath) continue;
-    const paths = [firstPath];
-    if (status.includes("R") || status.includes("C")) {
-      if (parts[index + 1]) paths.push(parts[++index]);
-    }
-    for (const path of paths) records.push({ status, path: path.replaceAll("\\", "/") });
-  }
-  return records;
-}
-
-function statusRecords(root, project, { allFiles = false } = {}) {
-  const args = ["status", "--porcelain=v1", "-z", "-uall"];
-  if (!allFiles) args.push("--", project.source_root);
-  const result = git(root, args, { stdio: ["ignore", "pipe", "pipe"] });
+function statusRecords(root, pathspec) {
+  const result = git(root, ["status", "--porcelain=v1", "-z", "-uall", "--", pathspec], { stdio: ["ignore", "pipe", "pipe"] });
   if (result.status !== 0) throw new Error(`could not read the book's Git changes: ${(result.stderr || "").trim()}`);
-  return parseStatus(result.stdout);
+  return bookStatusRecords(root, result.stdout);
 }
 
 function sceneRecord(path, status, root, project, headExists) {
@@ -79,13 +60,13 @@ function sceneRecord(path, status, root, project, headExists) {
 }
 
 function gitShow(root, path) {
-  const result = git(root, ["show", `HEAD:${path}`], { stdio: ["ignore", "pipe", "ignore"] });
+  const result = git(root, ["show", `HEAD:./${path}`], { stdio: ["ignore", "pipe", "ignore"] });
   return result.status === 0 ? result.stdout : null;
 }
 
 export function pendingChanges(root, project) {
   const headExists = hasHead(root);
-  const records = statusRecords(root, project);
+  const records = statusRecords(root, project.source_root);
   const scenes = records
     .map((record) => sceneRecord(record.path, record.status, root, project, headExists))
     .filter(Boolean)
@@ -193,12 +174,6 @@ function writeFooter(path, words) {
   }
 }
 
-function gitStatusAll(root) {
-  const result = git(root, ["status", "--porcelain=v1", "-z", "-uall"], { stdio: ["ignore", "pipe", "pipe"] });
-  if (result.status !== 0) throw new Error(`could not read the book's Git changes: ${(result.stderr || "").trim()}`);
-  return parseStatus(result.stdout);
-}
-
 export function ensureIdentity(root, project) {
   const name = git(root, ["config", "--get", "user.name"], { stdio: ["ignore", "pipe", "ignore"] });
   const email = git(root, ["config", "--get", "user.email"], { stdio: ["ignore", "pipe", "ignore"] });
@@ -300,10 +275,26 @@ export function rejectChapter(root, project, chapter = null) {
   return { chapter: selectedChapter, path: relative(root, rejectedRoot).replaceAll("\\", "/"), files: selected.map((scene) => scene.path) };
 }
 
+function reverseBookChanges(root, sha) {
+  const names = git(root, ["diff-tree", "--relative", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", sha, "--", "."]);
+  const paths = names.stdout?.split("\0").filter(Boolean);
+  if (names.status !== 0 || !paths?.length) throw new Error("Could not read the files changed by this approval.");
+  // Apply the book's reverse patch from the repository root, where Git reads patch paths.
+  const top = git(root, ["rev-parse", "--show-toplevel"]);
+  const patch = git(root, ["diff", "--binary", "--no-relative", "--no-renames", "--no-ext-diff", "--no-textconv",
+    "--no-color", "--src-prefix=a/", "--dst-prefix=b/", sha, `${sha}^`, "--", "."], { encoding: "buffer", maxBuffer: 32 * 1024 * 1024 });
+  if (top.status !== 0 || patch.status !== 0) throw new Error("Could not read the files changed by this approval.");
+  const result = git(top.stdout.trimEnd(), ["apply", "--index", "--whitespace=nowarn"], { input: patch.stdout });
+  if (result.status !== 0) throw new Error("Undo could not be completed because Git found a conflict. Nothing was changed.");
+  return ["--", ...paths];
+}
+
 export function undoApproval(root) {
   // Weaver's own working files (repair packets, proposals) are not book changes, so they never block an undo.
-  if (gitStatusAll(root).some(({ path }) => !path.startsWith(".weaver/"))) throw new Error("There are pending changes. Approve or reject them first.");
-  const log = git(root, ["log", "--format=%H%x00%s%x00%b%x1e", "--all"], { stdio: ["ignore", "pipe", "pipe"] });
+  if (statusRecords(root, ".").some(({ path }) => !path.startsWith(".weaver/"))) throw new Error("There are pending changes. Approve or reject them first.");
+  const nested = Boolean(bookGitPrefix(root));
+  const scope = nested ? ["--", "."] : [];
+  const log = git(root, ["log", "--format=%H%x00%s%x00%b%x1e", "--all", ...scope], { stdio: ["ignore", "pipe", "pipe"] });
   if (log.status !== 0) throw new Error("could not read the book's approval history");
   const entries = log.stdout.split("\x1e").map((record) => record.replace(/^\s+/u, "")).filter(Boolean).map((record) => {
     const [sha, subject, body = ""] = record.split("\0");
@@ -313,12 +304,17 @@ export function undoApproval(root) {
   const reverted = new Set(entries.flatMap(({ body }) => [...body.matchAll(/This reverts commit ([0-9a-f]{40})/gu)].map((match) => match[1])));
   const approval = entries.find((entry) => approvalDetails(entry.subject) && !reverted.has(entry.sha));
   if (!approval) throw new Error("There is no approval to undo.");
-  const result = git(root, ["revert", "--no-commit", approval.sha], { stdio: ["ignore", "pipe", "pipe"] });
-  if (result.status !== 0) {
-    git(root, ["revert", "--abort"], { stdio: ["ignore", "pipe", "ignore"] });
-    throw new Error("Undo could not be completed because Git found a conflict. Nothing was changed.");
+  let paths = [];
+  if (nested) {
+    paths = reverseBookChanges(root, approval.sha);
+  } else {
+    const result = git(root, ["revert", "--no-commit", approval.sha], { stdio: ["ignore", "pipe", "pipe"] });
+    if (result.status !== 0) {
+      git(root, ["revert", "--abort"], { stdio: ["ignore", "pipe", "ignore"] });
+      throw new Error("Undo could not be completed because Git found a conflict. Nothing was changed.");
+    }
   }
-  const commit = git(root, ["commit", "-m", `Revert "${approval.subject}"`, "-m", `This reverts commit ${approval.sha}.`, "-m", `Approved-with: ${GENERATOR}`], { stdio: ["ignore", "pipe", "pipe"] });
+  const commit = git(root, ["--literal-pathspecs", "commit", "-m", `Revert "${approval.subject}"`, "-m", `This reverts commit ${approval.sha}.`, "-m", `Approved-with: ${GENERATOR}`, ...paths], { stdio: ["ignore", "pipe", "pipe"] });
   if (commit.status !== 0) throw new Error("The undo is ready, but could not be saved to the book's history.");
   const sha = git(root, ["rev-parse", "--short", "HEAD"], { stdio: ["ignore", "pipe", "pipe"] });
   backupAfterCommit(root);
@@ -332,7 +328,8 @@ function approvalDetails(subject) {
 }
 
 export function approvalHistory(root) {
-  const log = git(root, ["log", "--format=%H%x00%aI%x00%s", "--all"], { stdio: ["ignore", "pipe", "pipe"] });
+  const scope = bookGitPrefix(root) ? ["--", "."] : [];
+  const log = git(root, ["log", "--format=%H%x00%aI%x00%s", "--all", ...scope], { stdio: ["ignore", "pipe", "pipe"] });
   if (log.status !== 0) throw new Error("could not read the book's approval history");
   const history = [];
   for (const line of log.stdout.split("\n").filter(Boolean)) {

@@ -5,6 +5,7 @@
 // and approval history provide the support trail for changes that get through.
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { bookGitPrefix, bookStatusRecords } from "./git-paths.mjs";
 import { dirname, join, posix, resolve, win32 } from "node:path";
 import { normalizedSha256 } from "./integrity.mjs";
 import { ensureIdentity } from "./changes.mjs";
@@ -303,24 +304,20 @@ export function compareBookSettings(root) {
 export function unapprovedHistory(root, sourceRoot) {
   if (spawnSync("git", ["-C", root, "rev-parse", "--verify", "HEAD"], { stdio: "ignore" }).status !== 0) return [];
   const format = "%H%x00%s%x00%(trailers:key=Approved-with,valueonly)%x00%(trailers:key=Imported-with,valueonly)%x1e";
-  const entries = git(root, ["log", "--topo-order", `--format=${format}`]).split("\x1e").map((entry) => entry.trim()).filter(Boolean).map((entry) => {
+  const scope = bookGitPrefix(root) ? ["--full-history", "--", "."] : [];
+  const entries = git(root, ["log", "--topo-order", `--format=${format}`, ...scope]).split("\x1e").map((entry) => entry.trim()).filter(Boolean).map((entry) => {
     const [sha, subject, approved, imported] = entry.split("\0");
     return { sha, subject, approved: approved?.trim(), imported: imported?.trim() };
   });
   const baseline = entries.find((entry) => entry.imported) || entries.at(-1);
+  if (!baseline) return [];
   const since = new Set(git(root, ["rev-list", `${baseline.sha}..HEAD`]).trim().split(/\s+/u));
-  return entries.filter((entry) => since.has(entry.sha) && !entry.approved && git(root, ["diff-tree", "--root", "-m", "--no-commit-id", "--name-only", "--no-renames", "-r", entry.sha, "--", sourceRoot]).trim())
+  return entries.filter((entry) => since.has(entry.sha) && !entry.approved && git(root, ["diff-tree", "--relative", "--root", "-m", "--no-commit-id", "--name-only", "--no-renames", "-r", entry.sha, "--", sourceRoot]).trim())
     .map(({ sha, subject }) => ({ sha: sha.slice(0, 7), subject }));
 }
 
 export function dirtyGuardedConfig(root) {
   const output = git(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching", "--", ...SEALED_CONFIG_PATHS.map((path) => path.replace(/\/\*\*$/u, ""))]);
-  const records = output.split("\0");
-  const paths = [];
-  for (let index = 0; index < records.length; index += 1) {
-    if (!records[index]) continue;
-    paths.push(records[index].slice(3));
-    if (/[RC]/u.test(records[index].slice(0, 2)) && records[index + 1]) paths.push(records[++index]);
-  }
+  const paths = bookStatusRecords(root, output).map(({ path }) => path);
   return [...new Set(paths)].sort();
 }

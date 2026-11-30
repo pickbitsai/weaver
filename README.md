@@ -26,6 +26,7 @@ These are requirements, not suggestions:
 
 1. **Your book lives in its own folder, under Git.** Every change has a
    history and can be undone. `weaver init` sets this up for you.
+   The book can live in a subfolder of a larger Git project, and Weaver reads and commits only the book's own files.
 2. **Weaver is installed as a package, never copied into your book.** The AI
    that works on your book cannot change the tool.
 3. **You work with an AI that can run commands,** such as Claude Code or local Codex. Chat

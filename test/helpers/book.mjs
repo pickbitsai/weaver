@@ -17,10 +17,23 @@ export const git = (root, ...args) => {
 export const first = "Rill keeps the *murky* silver map.";
 export const middle = "The lantern stays beside the door.";
 export const last = "Rill folds the murky paper carefully.";
-export function makeBook(t, { severity = "block", mode = "happy" } = {}) {
-  const root = mkdtempSync(join(tmpdir(), "weaver-proposals-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+export function makeBook(t, { severity = "block", mode = "happy", subfolder = null } = {}) {
+  const repo = mkdtempSync(join(tmpdir(), "weaver-proposals-"));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const root = subfolder ? join(repo, subfolder) : repo;
+  if (subfolder) {
+    git(repo, "init", "-q");
+    git(repo, "config", "user.name", "Rill");
+    git(repo, "config", "user.email", "rill@example.invalid");
+    mkdirSync(join(repo, "tools"));
+    writeFileSync(join(repo, "README.md"), "Rill's notes\n");
+    writeFileSync(join(repo, "tools", "x.mjs"), "export const notes = [];\n");
+    git(repo, "add", "--", "README.md", "tools/x.mjs");
+    git(repo, "commit", "-qm", "Save outer project");
+  }
   initializeProject(root, { projectId: "synthetic-book", title: "Synthetic Book", empty: true });
+  // init gives a new book its own repository; a book that lives in a larger project shares the outer one instead.
+  if (subfolder) rmSync(join(root, ".git"), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   const project = readProject(root);
   project.host = { command: process.execPath, args: [resolve("test/fixtures/proposal-host.mjs"), mode], concurrency: 4, timeout_seconds: 1 };
   project.run = { retry: { delays_seconds: [0, 0] } };
@@ -37,7 +50,7 @@ export function makeBook(t, { severity = "block", mode = "happy" } = {}) {
     { id: "murky", type: "phrase-list", severity, phrases: ["murky"], message: "Choose a precise description." },
     { id: "forbidden", type: "phrase-list", severity: "block", phrases: ["forbidden"], message: "Do not use forbidden." }
   ] }));
-  git(root, "add", "-A");
-  git(root, "commit", "-qm", "Import original manuscript: synthetic", "-m", "Imported-with: PickBits Weaver 0.3.0");
-  return { root, project, paths, bytes: paths.map((path) => readFileSync(path, "utf8")) };
+  git(root, "add", "-A", "--", ".");
+  git(root, "commit", "-qm", "Import original manuscript: synthetic", "-m", "Imported-with: PickBits Weaver 0.3.0", "--", ".");
+  return { root, repo, project, paths, bytes: paths.map((path) => readFileSync(path, "utf8")) };
 }

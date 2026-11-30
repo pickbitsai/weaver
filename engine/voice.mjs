@@ -67,7 +67,7 @@ function approvedManuscript(root, project) {
   const paths = tree.stdout.split(/\r?\n/u).filter((path) => new RegExp(`^${escapeRegex(sourceRoot)}/chapter-\\d+/scene-\\d+/scene\\.md$`, "u").test(path));
   const scenes = paths.map((relativePath) => {
     const match = new RegExp(`^${escapeRegex(sourceRoot)}/chapter-(\\d+)/scene-(\\d+)/scene\\.md$`, "u").exec(relativePath);
-    const raw = git(root, ["show", `${headCommit}:${relativePath}`]);
+    const raw = git(root, ["show", `${headCommit}:./${relativePath}`]);
     if (raw.status !== 0) throw new Error(`could not read approved scene ${relativePath} from Git`);
     const prose = extractProse(raw.stdout, relativePath);
     return {

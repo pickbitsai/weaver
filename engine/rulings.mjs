@@ -111,7 +111,7 @@ export function saveRulings(root, project, items, { subject, dryRun = false } = 
   ensureIdentity(root, project);
   const gitPath = RULINGS_FILE.replaceAll("\\", "/");
   const git = (args, input) => spawnSync("git", ["-C", root, ...args], { encoding: "utf8", input });
-  const index = git(["ls-files", "--stage", "-z", "--", gitPath]);
+  const index = git(["ls-files", "--stage", "--full-name", "-z", "--", gitPath]);
   if (index.status !== 0) throw new Error("could not read the staged rulings");
   const previous = existsSync(path) ? readFileSync(path) : null;
   writeRecord(path, document);
@@ -121,9 +121,13 @@ export function saveRulings(root, project, items, { subject, dryRun = false } = 
     // Failed commits must leave no uncommitted rulings that a re-import would count as saved.
     if (previous === null) unlinkSync(path);
     else writeTextRecord(path, previous);
-    const restored = index.stdout
-      ? git(["update-index", "-z", "--index-info"], index.stdout)
-      : git(["update-index", "--force-remove", "--", gitPath]);
+    let restored;
+    if (index.stdout) {
+      const top = git(["rev-parse", "--show-toplevel"]);
+      restored = top.status === 0 ? git(["-C", top.stdout.trimEnd(), "update-index", "-z", "--index-info"], index.stdout) : top;
+    } else {
+      restored = git(["update-index", "--force-remove", "--", gitPath]);
+    }
     const failure = commit || stage;
     const action = commit ? "save ruling commit" : "stage ruling";
     const recovery = restored.status === 0 ? "" : " The previous Git staging could not be restored.";

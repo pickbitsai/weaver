@@ -11,6 +11,7 @@ import { runDoctor } from "./doctor.mjs";
 import { GUARD_CHECK_IDS } from "./guard.mjs";
 import { collectFindings } from "./findings.mjs";
 import { GENERATOR } from "./identity.mjs";
+import { bookGitPrefix } from "./git-paths.mjs";
 import { loadScenes } from "./manuscript.mjs";
 import { readProject } from "./project.mjs";
 import { parseEscapedProse } from "./prose.mjs";
@@ -40,7 +41,10 @@ const list = (items) => items.length ? `<ul>${items.map((item) => `<li>${item}</
 export const localMessage = (message, root) => String(message || "Something went wrong.").replaceAll(root, "the book folder").replace(/[A-Za-z]:\\[^\s:]+/gu, "a local file");
 
 function gitSubjects(root) {
-  const result = spawnSync("git", ["-C", root, "log", "--reverse", "--format=%s"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  let scope;
+  try { scope = bookGitPrefix(root) ? ["--", "."] : []; }
+  catch { return []; }
+  const result = spawnSync("git", ["-C", root, "log", "--reverse", "--format=%s", ...scope], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   return result.status === 0 ? result.stdout.split(/\r?\n/u).filter(Boolean) : [];
 }
 

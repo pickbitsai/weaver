@@ -24,6 +24,8 @@ so share it only with people you trust.
 
 ## 0. Check the setup
 
+The book can live in a subfolder of a larger Git project, and Weaver reads and commits only the book's own files.
+
 Before working on a book, run:
 
 ```bash
