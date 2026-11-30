@@ -15,6 +15,7 @@ import { loadScenes } from "./manuscript.mjs";
 import { readProject } from "./project.mjs";
 import { parseEscapedProse } from "./prose.mjs";
 import { readRulings, saveRuling } from "./rulings.mjs";
+import { importPicks, picksSummary } from "./picks.mjs";
 import { acceptNarrativeState, narrativeStateStatus, readFactsLedger, statePath } from "./state.mjs";
 import { attributeDialogue } from "./voice.mjs";
 import { loadRules, ruleScopeDescription } from "./rules.mjs";
@@ -171,6 +172,7 @@ function changedParagraphs(scene, styleFindings) {
 }
 
 function pageBody(path, root, project, job) {
+  if (path === "/picks") return '<h1>Import picks</h1><p>Bring in choices you made in another writing tool. Weaver records the rulings and prepares chapter proposals for you to review and accept.</p><form id="picks-import"><label for="picks-file">Picks file</label><input id="picks-file" type="file" accept=".json,application/json" required><label for="picks-note">Author note (optional)</label><input id="picks-note" type="text" maxlength="1000"><div class="actions"><button type="submit">Import picks</button></div></form><section id="picks-result" hidden><h2>Import result</h2><pre id="picks-summary"></pre><p><a href="/proposals">Open Proposals</a></p></section>';
   const scenes = loadScenes(root, project), characters = loadCharacters(root).characters;
   const findings = collectFindings(root, project, { all: true });
   const pending = describePendingChanges(root, project);
@@ -179,7 +181,7 @@ function pageBody(path, root, project, job) {
   if (path === "/rules") return `<h1>Rules</h1>${loadRules(root).rules.map((rule) => `<article class="card"><h2>${esc(rule.id)}</h2><p>${esc(rule.message)}</p><p>${esc(rule.severity)} · ${esc(rule.type)}</p><p>${esc(ruleScopeDescription(rule, characters))}</p></article>`).join("") || "<p>No rules configured.</p>"}`;
   if (path === "/") {
     const toFix = findings.findings.filter((item) => item.ruling === "author wants this fixed").length;
-    return `<h1>${esc(project.title)}</h1><p class="byline">${esc(project.author || "Author not listed")}</p><h2>Progress</h2><p>${progress.approved.size} of ${progress.total} chapters approved since import ? <a href="/proposals">${listProposals(root, project, { scenes, collected: findings }).filter((item) => item.status === "ready").length} proposals waiting</a></p><p>Open findings: ${findings.findings.length - toFix} to decide, ${toFix} to fix</p><p><a href="/book">Read the book</a> · <a href="/changes">Review changes</a></p>`;
+    return `<h1>${esc(project.title)}</h1><p class="byline">${esc(project.author || "Author not listed")}</p><h2>Progress</h2><p>${progress.approved.size} of ${progress.total} chapters approved since import ? <a href="/proposals">${listProposals(root, project, { scenes, collected: findings }).filter((item) => item.status === "ready").length} proposals waiting</a></p><p>Open findings: ${findings.findings.length - toFix} to decide, ${toFix} to fix</p><p><a href="/book">Read the book</a> · <a href="/changes">Review changes</a> · <a href="/picks">Import picks</a></p>`;
   }
   if (path === "/book") return `<h1>Book</h1>${chapterNumbers.map((number) => `<section><h2><a href="${chapterHref(number)}">Chapter ${number}${project.chapters?.[number] ? `: ${esc(project.chapters[number])}` : ""}</a></h2><p>${statusChips(number, pending, findings, progress.approved)}</p>${list(scenes.filter((scene) => scene.chapter === number).map((scene) => `<a href="${sceneHref(scene)}">Scene ${scene.scene}</a>`))}</section>`).join("")}`;
   const sceneRoute = /^\/book\/chapter-(\d+)\/scene-(\d+)$/u.exec(path);
@@ -220,10 +222,10 @@ function pageBody(path, root, project, job) {
   if (path === "/findings") return `<h1>Findings</h1>${findings.chapters.map((chapter) => `<section><h2>Chapter ${chapter.chapter}</h2>${chapter.stale_reviews.length ? `<p class="notice">${chapter.stale_reviews.map(esc).join(", ")} review out of date</p>` : ""}${[["Mechanical: style rules", chapter.findings.filter((item) => item.kind === "rule")], ["Voice", chapter.findings.filter((item) => item.kind === "voice")], ["Judgment: triaged", chapter.findings.filter((item) => item.kind === "judgment")]].map(([heading, items]) => `<h3>${heading}</h3>${items.length ? items.map((item) => findingCard(item)).join("") : "<p>None.</p>"}`).join("")}<details><summary>Show notes (${chapter.note_count})</summary>${chapter.notes.map((item) => findingCard(item, { note: true })).join("") || "<p>No notes.</p>"}</details></section>`).join("")}`;
   if (path === "/proposals") {
     const proposals = listProposals(root, project, { scenes, collected: findings });
-    return `<h1>Proposals</h1><p>Read each repair and choose which edits to accept.</p><p data-poll="${job?.state === "running" ? "1" : "0"}">${job?.state === "running" ? "A job is running. See Jobs for progress." : ""}</p>${proposals.map((proposal) => `<section id="proposal-${proposal.chapter}"><h2>Chapter ${proposal.chapter} ? ${esc(proposal.status)}</h2>${proposal.status === "no-usable-edits" ? "<p>No usable edits. Read the drop reasons below, then Ask again.</p>" : ""}${proposal.error ? `<p>${esc(proposal.error)}</p>` : ""}${proposal.edits.map((edit) => {
+    return `<h1>Proposals</h1><p>Read each repair and choose which edits to accept.</p><p><a href="/picks">Import picks</a></p><p data-poll="${job?.state === "running" ? "1" : "0"}">${job?.state === "running" ? "A job is running. See Jobs for progress." : ""}</p>${proposals.map((proposal) => `<section id="proposal-${proposal.chapter}"><h2>Chapter ${proposal.chapter} ? ${esc(proposal.status)}</h2>${proposal.status === "no-usable-edits" ? `<p>No usable edits. Read the drop reasons below, then ${proposal.source === "picks" ? "import picks again" : "Ask again"}.</p>` : ""}${proposal.error ? `<p>${esc(proposal.error)}</p>` : ""}${proposal.edits.map((edit) => {
       const diff = diffWords(edit.before, edit.after);
-      return `<article class="card"><label><input type="checkbox" data-proposal="${proposal.chapter}" value="${edit.number}" ${proposal.status === "ready" ? "checked" : "disabled"}> Edit ${edit.number}: Scene ${esc(edit.scene_id)}, paragraph ${edit.paragraph}</label><div class="columns"><div><strong>Before</strong><p>${diff.before}</p></div><div><strong>After</strong><p>${diff.after}</p></div></div><p>${esc(edit.reason)}</p><p>Word delta: ${edit.word_delta > 0 ? "+" : ""}${edit.word_delta} ? ${esc(edit.validation)}</p><p>Findings: ${edit.finding_ids.map((id) => { const finding = proposal.findings.find((item) => item.id === id); return `${esc(id)} (${esc(finding?.source)}): ${esc(finding?.issue)}`; }).join("; ")}</p><p>Confirmed fixed: ${edit.findings_fixed.map(esc).join(", ") || "none"}${edit.findings_proposed?.length ? ` ? Judgment repairs proposed: ${edit.findings_proposed.map(esc).join(", ")}` : ""}</p></article>`;
-    }).join("")}<h3>Declined findings</h3>${list(proposal.declined.map((item) => `${esc(item.finding_id)}: the AI made no edit, because ${esc(item.reason)}`))}<h3>Dropped edits</h3>${list(proposal.dropped_edits.map((item) => `Edit ${item.number}, ${esc(item.scene_id)} paragraph ${item.paragraph}: ${esc(item.why)}`))}${proposal.status !== "accepted" ? `<label for="proposal-note-${proposal.chapter}">Author note (optional)</label><input id="proposal-note-${proposal.chapter}" maxlength="1000"><div class="actions"><button data-action="proposal-accept" data-chapter="${proposal.chapter}" ${proposal.status !== "ready" || !proposal.edits.length ? "disabled" : ""}>Accept selected</button><button data-action="proposal-reject" data-chapter="${proposal.chapter}">Reject</button><button data-action="proposal-again" data-chapter="${proposal.chapter}">Ask again</button></div>` : ""}</section>`).join("") || "<p>No proposals yet. Use Check whole book on Jobs.</p>"}`;
+      return `<article class="card"><label><input type="checkbox" data-proposal="${proposal.chapter}" value="${edit.number}" ${proposal.status === "ready" ? "checked" : "disabled"}> Edit ${edit.number}: Scene ${esc(edit.scene_id)}, paragraph ${edit.paragraph}${edit.label ? ` &middot; ${esc(edit.label)}` : ""}</label><div class="columns"><div><strong>Before</strong><p>${diff.before}</p></div><div><strong>After</strong><p>${diff.after}</p></div></div><p>${esc(edit.reason)}</p><p>Word delta: ${edit.word_delta > 0 ? "+" : ""}${edit.word_delta} ? ${esc(edit.validation)}</p><p>Findings: ${edit.finding_ids.map((id) => { const finding = proposal.findings.find((item) => item.id === id); return `${esc(id)} (${esc(finding?.source)}): ${esc(finding?.issue)}`; }).join("; ")}</p><p>Confirmed fixed: ${edit.findings_fixed.map(esc).join(", ") || "none"}${edit.findings_proposed?.length ? ` ? Judgment repairs proposed: ${edit.findings_proposed.map(esc).join(", ")}` : ""}</p></article>`;
+    }).join("")}<h3>Declined findings</h3>${list(proposal.declined.map((item) => `${esc(item.finding_id)}: the AI made no edit, because ${esc(item.reason)}`))}<h3>Dropped edits</h3>${list(proposal.dropped_edits.map((item) => `Edit ${item.number}, ${esc(item.scene_id)} paragraph ${item.paragraph}: ${esc(item.why)}`))}${proposal.status !== "accepted" ? `<label for="proposal-note-${proposal.chapter}">Author note (optional)</label><input id="proposal-note-${proposal.chapter}" maxlength="1000"><div class="actions"><button data-action="proposal-accept" data-chapter="${proposal.chapter}" ${proposal.status !== "ready" || !proposal.edits.length ? "disabled" : ""}>Accept selected</button><button data-action="proposal-reject" data-chapter="${proposal.chapter}">Reject</button>${proposal.source === "picks" ? '<a href="/picks">Import picks again</a>' : `<button data-action="proposal-again" data-chapter="${proposal.chapter}">Ask again</button>`}</div>` : ""}</section>`).join("") || "<p>No proposals yet. Use Check whole book on Jobs.</p>"}`;
   }
   if (path === "/changes") {
     const raw = pendingChanges(root, project);
@@ -277,13 +279,22 @@ function validPost(request, port) {
   catch { return false; }
 }
 
-async function requestJson(request) {
-  let text = "";
-  for await (const chunk of request) {
-    text += chunk;
-    if (text.length > 8192) throw new Error("Request is too large.");
+async function requestJson(request, maxBytes = 8192) {
+  if (Number(request.headers["content-length"]) > maxBytes) {
+    request.resume();
+    throw new Error("Request is too large.");
   }
-  try { return JSON.parse(text || "{}"); } catch { throw new Error("The request must contain valid JSON."); }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > maxBytes) {
+      request.resume();
+      throw new Error("Request is too large.");
+    }
+    chunks.push(chunk);
+  }
+  try { return JSON.parse(size ? Buffer.concat(chunks, size).toString("utf8") : "{}"); } catch { throw new Error("The request must contain valid JSON."); }
 }
 
 export async function startStudio({ root = process.cwd(), port = null } = {}) {
@@ -320,15 +331,18 @@ export async function startStudio({ root = process.cwd(), port = null } = {}) {
       catch (error) { send(response, 500, "text/plain; charset=utf-8", localMessage(error.message, root)); }
       return;
     }
-    if (request.method !== "POST" || !new Set(["/api/rulings", "/api/approve", "/api/reject", "/api/undo", "/api/jobs", "/api/state/accept", "/api/proposals/accept", "/api/proposals/reject"]).has(path)) { send(response, 404, "text/plain; charset=utf-8", "Page not found."); return; }
+    if (request.method !== "POST" || !new Set(["/api/picks", "/api/rulings", "/api/approve", "/api/reject", "/api/undo", "/api/jobs", "/api/state/accept", "/api/proposals/accept", "/api/proposals/reject"]).has(path)) { send(response, 404, "text/plain; charset=utf-8", "Page not found."); return; }
     if (!validPost(request, boundPort)) { json(response, 403, { error: "This action is only available from the local studio page." }); return; }
     try {
       const doctor = runDoctor({ bookRoot: root });
       if (!doctor.ok) { const first = doctor.blocking[0]; json(response, 409, { error: `${first.problem}. ${first.why} ${first.fix}` }); return; }
-      const data = await requestJson(request);
+      const data = await requestJson(request, path === "/api/picks" ? 16 * 1024 * 1024 : undefined);
       const liveProject = readProject(root);
       if (currentJob?.state === "running") { json(response, 409, { error: "A job is already running. Wait for it to finish." }); return; }
-      if (path === "/api/proposals/accept") {
+      if (path === "/api/picks") {
+        const result = importPicks(root, liveProject, data.picks, { note: data.note || "" });
+        json(response, 200, { ...result, message: picksSummary(result) });
+      } else if (path === "/api/proposals/accept") {
         const result = acceptProposal(root, liveProject, Number(data.chapter), { edits: data.edits ?? null, note: data.note || "" });
         json(response, 200, { message: result.message });
       } else if (path === "/api/proposals/reject") {

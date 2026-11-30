@@ -14,11 +14,38 @@ async function post(route, data) {
     if (route === "/api/jobs" && document.getElementById("job-host")) data.host = document.getElementById("job-host").value;
     const response = await fetch(route, { method: "POST", headers: { "Content-Type": "application/json", "X-Weaver-Studio": "1" }, body: JSON.stringify(data) });
     const result = await response.json();
+    if (route === "/api/picks" && response.ok) {
+      const summary = document.getElementById("picks-summary");
+      summary.textContent = result.message;
+      document.getElementById("picks-result").hidden = false;
+      message.textContent = "Picks import finished.";
+      summary.scrollIntoView({ block: "start" });
+      return;
+    }
     message.textContent = result.error || result.message || "The action finished.";
     if (response.ok) await refresh();
   } catch { message.textContent = "The local studio did not respond. Reload the page and try again."; }
   message.scrollIntoView({ block: "nearest" });
 }
+document.addEventListener("submit", async (event) => {
+  if (event.target.id !== "picks-import") return;
+  event.preventDefault();
+  const button = event.target.querySelector("button");
+  const file = document.getElementById("picks-file").files[0];
+  if (!file) return;
+  const note = document.getElementById("picks-note").value;
+  button.disabled = true;
+  document.getElementById("picks-result").hidden = true;
+  message.textContent = "Importing picks…";
+  try {
+    const picks = JSON.parse(await file.text());
+    await post("/api/picks", { picks, note });
+  } catch {
+    message.textContent = "Choose a picks file containing valid JSON.";
+  } finally {
+    button.disabled = false;
+  }
+});
 document.addEventListener("click", (event) => {
   const button = event.target.closest("button[data-action]");
   if (!button) return;

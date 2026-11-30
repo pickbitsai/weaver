@@ -29,6 +29,7 @@ import { runBook } from "../engine/run.mjs";
 import { savedAnswerNote } from "../engine/packets.mjs";
 import { withHost } from "../engine/host.mjs";
 import { writeReport } from "../engine/report.mjs";
+import { importPicks, picksSummary } from "../engine/picks.mjs";
 
 const argv = process.argv.slice(2);
 const command = argv.shift() || "help";
@@ -367,6 +368,15 @@ try {
       if (argv.includes("--json")) print(result);
       if (result.status === "failed") process.exitCode = 1;
     }
+  } else if (command === "picks") {
+    const file = positional(1);
+    if (positional() !== "import" || !file) throw new Error("usage: weaver picks import <file> [--note text] [--json] [--root directory]");
+    if (refuseIfDoctorBlocks(root, command)) process.exitCode = 1;
+    else {
+      const { project } = projectContext();
+      const result = importPicks(root, project, readFileSync(file, "utf8"), { note: option("--note", "") });
+      print(argv.includes("--json") ? result : picksSummary(result));
+    }
   } else if (command === "proposals") {
     const { project } = projectContext();
     const records = listProposals(root, project);
@@ -570,6 +580,7 @@ Usage:
   weaver repair --chapter N [--run] [--note text]
   weaver proposals [--json]
   weaver proposal accept|reject --chapter N [--edits 1,3] [--note text]
+  weaver picks import <file> [--note text] [--json] [--root directory]
   weaver run --book [--through-chapter N] [--run] [--json]
   weaver findings [--chapter N] [--all] [--to-fix] [--json] [--root directory]
   weaver rule <finding-id> --decision fix|allow|intended [--note text] [--root directory]
@@ -613,6 +624,7 @@ Usage:
   weaver repair --chapter N [--run] [--note text]
   weaver proposals [--json]
   weaver proposal accept|reject --chapter N [--edits 1,3] [--note text]
+  weaver picks import <file> [--note text] [--json] [--root directory]
   weaver run --book [--through-chapter N] [--run] [--json]
   weaver findings [--chapter N] [--all] [--to-fix] [--json] [--root directory]
   weaver rule <finding-id> --decision fix|allow|intended [--note text] [--root directory]

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Mark Pickering and PICKBITS LLC. Part of PickBits Weaver.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
 import { ensureIdentity } from "./changes.mjs";
 import { GENERATOR, SCHEMA_BASE } from "./identity.mjs";
 import { loadScenes, sha256 } from "./manuscript.mjs";
 import { readerText } from "./prose.mjs";
 import { backupAfterCommit } from "./backup.mjs";
+import { writeRecord, writeTextRecord } from "./records.mjs";
 
 export const LAPSE_NOTE = "an earlier ruling no longer applies because the passage changed";
 const RULINGS_FILE = join("continuity", "rulings.json");
@@ -69,27 +70,64 @@ export function rulingStatuses(root, project, activeFindings) {
 }
 
 export function saveRuling(root, project, finding, decision, note = "") {
-  if (!["fix", "allow", "intended"].includes(decision)) throw new Error("decision must be fix, allow, or intended");
+  const result = saveRulings(root, project, [{ finding, decision, note }], {
+    subject: `Ruling: ${decision} ${finding.id}`
+  });
+  return result.entries[0];
+}
+
+export function saveRulings(root, project, items, { subject } = {}) {
+  const saved = { fix: 0, intended: 0, allow: 0 };
+  let already_recorded = 0;
+  if (!items.length) return { saved, already_recorded, entries: [] };
   const scenes = loadScenes(root, project);
-  const passage = passageText(scenes, finding.scene_id, finding.paragraph);
-  if (passage === null) throw new Error(`finding ${finding.id} has no current passage`);
   const document = readRulings(root);
-  const entry = {
-    finding_id: finding.id, kind: finding.kind, source: finding.source,
-    ...(finding.ruling_key ? { ruling_key: finding.ruling_key } : {}),
-    scene_id: finding.scene_id, paragraph: finding.paragraph, passage_sha256: sha256(passage),
-    decision, note: String(note), ruled_at: new Date().toISOString(), generator: GENERATOR
-  };
-  document.entries.push(entry);
+  const entries = items.map(({ finding, decision, note = "" }) => {
+    if (!["fix", "allow", "intended"].includes(decision)) throw new Error("decision must be fix, allow, or intended");
+    const passage = passageText(scenes, finding.scene_id, finding.paragraph);
+    if (passage === null) throw new Error(`finding ${finding.id} has no current passage`);
+    const passageHash = sha256(passage);
+    const existing = document.entries.findLast((entry) => entry.finding_id === finding.id
+      && entry.decision === decision && entry.passage_sha256 === passageHash);
+    if (existing) {
+      already_recorded++;
+      return existing;
+    }
+    const entry = {
+      finding_id: finding.id, kind: finding.kind, source: finding.source,
+      ...(finding.ruling_key ? { ruling_key: finding.ruling_key } : {}),
+      scene_id: finding.scene_id, paragraph: finding.paragraph, passage_sha256: passageHash,
+      decision, note: String(note), ruled_at: new Date().toISOString(), generator: GENERATOR
+    };
+    document.entries.push(entry);
+    saved[decision]++;
+    return entry;
+  });
+  const total = items.length - already_recorded;
+  if (!total) return { saved, already_recorded, entries };
+  subject ??= `Rulings from picks: ${total} (fix ${saved.fix}, intended ${saved.intended}, allow ${saved.allow})`;
   const path = join(root, RULINGS_FILE);
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${JSON.stringify(document, null, 2)}\n`);
   ensureIdentity(root, project);
-  const stage = spawnSync("git", ["-C", root, "add", "--", RULINGS_FILE.replaceAll("\\", "/")], { encoding: "utf8" });
-  if (stage.status !== 0) throw new Error(`could not stage ruling: ${(stage.stderr || "").trim()}`);
-  const args = ["-C", root, "commit", "--only", "-m", `Ruling: ${decision} ${finding.id}`, "-m", `Approved-with: ${GENERATOR}`, "--", RULINGS_FILE.replaceAll("\\", "/")];
-  const commit = spawnSync("git", args, { encoding: "utf8" });
-  if (commit.status !== 0) throw new Error(`could not save ruling commit: ${(commit.stderr || commit.stdout || "").trim()}`);
+  const gitPath = RULINGS_FILE.replaceAll("\\", "/");
+  const git = (args, input) => spawnSync("git", ["-C", root, ...args], { encoding: "utf8", input });
+  const index = git(["ls-files", "--stage", "-z", "--", gitPath]);
+  if (index.status !== 0) throw new Error("could not read the staged rulings");
+  const previous = existsSync(path) ? readFileSync(path) : null;
+  writeRecord(path, document);
+  const stage = git(["add", "--", gitPath]);
+  const commit = stage.status === 0 ? git(["commit", "--only", "-m", subject, "-m", `Approved-with: ${GENERATOR}`, "--", gitPath]) : null;
+  if (commit?.status !== 0) {
+    // Failed commits must leave no uncommitted rulings that a re-import would count as saved.
+    if (previous === null) unlinkSync(path);
+    else writeTextRecord(path, previous);
+    const restored = index.stdout
+      ? git(["update-index", "-z", "--index-info"], index.stdout)
+      : git(["update-index", "--force-remove", "--", gitPath]);
+    const failure = commit || stage;
+    const action = commit ? "save ruling commit" : "stage ruling";
+    const recovery = restored.status === 0 ? "" : " The previous Git staging could not be restored.";
+    throw new Error(`could not ${action}: ${(failure.stderr || failure.stdout || "").trim()}${recovery}`);
+  }
   backupAfterCommit(root);
-  return entry;
+  return { saved, already_recorded, entries };
 }

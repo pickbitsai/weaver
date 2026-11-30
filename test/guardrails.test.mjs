@@ -195,6 +195,11 @@ for (const command of AUTHOR_ONLY_COMMANDS) test(`CLI author environment can run
     writeFileSync(join(root, ".weaver", "proposals", "chapter-01.json"), JSON.stringify({ chapter: 1, status: "nothing-to-repair", edits: [], declined: [], dropped_edits: [] }));
     args.push("reject", "--chapter", "1", "--note", "Author reviewed this proposal.");
   }
+  if (command === "picks") {
+    const source = join(base, "picks.json");
+    writeFileSync(source, JSON.stringify({ schema: "weaver.picks/v1", made_at: "2026-01-02T03:04:05Z", made_by: "Guard fixture", picks: [] }));
+    args.push("import", source);
+  }
   if (command === "release") { acceptNarrativeState(root, readProject(root)); args.push("--id", "guard-test"); }
   if (command === "import") { const source = join(base, "source.md"); writeFileSync(source, "# Chapter 1\n\nAn original scene.\n"); args.push(source); }
   if (command === "backup setup") { const remote = join(base, "backup.git"); assert.equal(spawnSync("git", ["init", "--bare", "-q", remote], { encoding: "utf8", windowsHide: true }).status, 0); args.push("--remote", remote); }

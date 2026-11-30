@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/pickbitsai/weaver/main/contracts/picks.schema.json",
+  "title": "Weaver picks",
+  "type": "object",
+  "required": ["schema", "made_at", "made_by", "picks"],
+  "properties": {
+    "schema": { "const": "weaver.picks/v1" },
+    "project_id": { "type": "string", "minLength": 1 },
+    "made_at": { "type": "string", "format": "date-time" },
+    "made_by": { "type": "string", "pattern": "\\S" },
+    "picks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["decision", "finding_ids"],
+        "properties": {
+          "decision": { "enum": ["fix", "intended", "allow"] },
+          "finding_ids": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "\\S" } },
+          "label": { "type": "string" }
+        },
+        "if": { "properties": { "decision": { "const": "fix" } } },
+        "then": {
+          "required": ["scene_id", "paragraph", "before", "after"],
+          "properties": {
+            "scene_id": { "type": "string", "pattern": "^[0-9]+-[0-9]+$" },
+            "paragraph": { "type": "integer", "minimum": 1 },
+            "before": { "type": "string", "pattern": "\\S" },
+            "after": {
+              "type": "string",
+              "pattern": "^\\S(?:[\\s\\S]*\\S)?$",
+              "not": { "pattern": "\\r|\\n\\s*\\n|(?:^|\\n)\\s*---\\s*(?:\\n|$)" }
+            },
+            "reason": { "type": "string" }
+          }
+        },
+        "else": { "properties": { "note": { "type": "string" } } }
+      }
+    },
+    "not_imported": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["label", "kind"],
+        "properties": { "label": { "type": "string" }, "kind": { "type": "string" } }
+      }
+    }
+  }
+}

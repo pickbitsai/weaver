@@ -12,7 +12,9 @@ import { GENERATOR } from "./identity.mjs";
 import { backupAfterCommit } from "./backup.mjs";
 
 export const AI_HOST_ENV = ["CLAUDECODE", "CODEX_CI", "CODEX_SESSION_ID", "CODEX_THREAD_ID"];
-export const AUTHOR_ONLY_COMMANDS = ["approve", "reject", "undo", "rule", "proposal", "state:accept", "release", "import", "guard seal", "backup setup"];
+export const AUTHOR_ONLY_COMMANDS = ["approve", "reject", "undo", "rule", "proposal", "picks", "state:accept", "release", "import", "guard seal", "backup setup"];
+const authorCommandPattern = AUTHOR_ONLY_COMMANDS.map((command) => command.replaceAll(" ", "\\s+")).join("|");
+const AUTHOR_SHELL_COMMAND = new RegExp(String.raw`(?:^|[\s/\\;&|()])(?:weaver(?:\.cmd)?|[^\s]*weaver\.mjs)\s+(${authorCommandPattern})(?=\s|$|[;&|])`, "iu");
 export const PROTECTED_PATHS = [
   ".claude/**", ".codex/**", "CLAUDE.md", "AGENTS.md", "project.json", "package.json", "package-lock.json",
   ".gitignore", ".git/**", "node_modules/**", "quality/**", "narrative-state/**", "continuity/**",
@@ -45,7 +47,7 @@ export function authorCommandRefusal(command, env = process.env) {
   return {
     error: command === "approve" ? "Approving is the author's decision" : "That's the author's decision",
     command,
-    why: "Weaver only lets the author approve, reject, undo, rule on findings, accept story state, import, release, seal settings or set up backups.",
+    why: "Weaver only lets the author approve, reject, undo, rule on findings, accept story state, import a book or picks, release, seal settings or set up backups.",
     fix: command === "backup setup" ? "Ask the author to run `npx weaver backup setup --remote <address>` in a terminal in the book folder. The author page (`npx weaver studio`) shows whether the book is backed up." : "Ask the author to do this on the author page: run `npx weaver studio` and open http://127.0.0.1:4187. For sealing settings, contact PickBits."
   };
 }
@@ -174,7 +176,7 @@ export function shellGuard(payload, depth = 0) {
   // A shell drops quotes and escape characters inside a word (ap''prove, ap`prove, ap^prove and ap\prove all run approve).
   const views = `${flat}\n${command.replace(/["'`^\\]/gu, "")}`;
   if (SETUP_SCRIPT.test(views)) return deny(TOOL_REASON);
-  const author = /(?:^|[\s/\\;&|()])(?:weaver(?:\.cmd)?|[^\s]*weaver\.mjs)\s+(approve|reject|undo|rule|proposal|state:accept|release|import|guard\s+seal|backup\s+setup)(?=\s|$|[;&|])/iu.exec(views);
+  const author = AUTHOR_SHELL_COMMAND.exec(views);
   if (author) {
     if (author[1].toLowerCase().startsWith("backup")) return deny(BACKUP_REASON);
     const chapter = /--chapter(?:=|\s+)(\d+)/iu.exec(flat)?.[1];

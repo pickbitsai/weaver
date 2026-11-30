@@ -56,6 +56,37 @@ weaver export --format docx --out ./repaired-book.docx --root ./my-book
 The repair path uses the same deterministic style-rules gate: `check` reports
 blocking findings and `release` refuses them, while warnings remain advisory.
 
+## Importing picks made elsewhere
+
+A [picks file](../contracts/picks.schema.json) is a JSON export of choices you
+made in another writing or review tool. It pairs Weaver finding IDs (from
+`weaver findings --json`) with the replacement paragraphs you chose or with
+`intended` and `allow` decisions.
+
+```bash
+weaver picks import ./my-picks.json --note "Reviewed the options" --root ./my-book
+```
+
+You can also open **Import picks** from Studio Home or Proposals. Import saves
+your rulings and prepares chapter proposals. Your scene text stays as it is
+until you accept each chapter on the **Proposals** page or run
+`weaver proposal accept --chapter N`. Weaver checks the whole chapter again
+when you accept.
+
+- **Already in the book** means the current paragraph already matches the
+  replacement you chose.
+- **Skipped** explains which passages changed after the picks were made or
+  which finding IDs are no longer open.
+- **Still blocking** lists what would prevent approval even with every ready
+  edit applied. Dropped edits and choices the writing tool marked as
+  **Not imported** are also listed.
+
+For books set up before 0.3.7, run `weaver hooks install` once from the book
+folder to update the author guard rules. If the book settings are sealed,
+follow the doctor's instructions for resealing the intended update.
+
+## Bootstrap story state for an imported book
+
 The import record under `imports/` preserves the source hash, front matter,
 chapter and scene counts, POV decisions, and scene word counts. Imported books
 begin with missing or stale narrative state by design; `check` reports that

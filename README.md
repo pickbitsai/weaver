@@ -39,7 +39,7 @@ book, and it tells you in plain words what to fix.
 ## Guardrails
 
 The AI edits prose; the author decides. Author commands (`approve`, `reject`,
-`undo`, `rule`, `proposal`, `state:accept`, `release`, `import`, and `guard seal`) refuse in
+`undo`, `rule`, `proposal`, `picks`, `state:accept`, `release`, `import`, and `guard seal`) refuse in
 Claude Code and Codex shells. The author page still works when an AI launches it.
 Claude Code and Codex edit and shell hooks block protected settings and records, author
 commands, Git history/config writes, tool installation changes, and requests to
@@ -754,6 +754,7 @@ settings-seal checks.
 | `findings` | Show the triaged queue (`--chapter`, `--all`, `--to-fix`, `--json` supported) |
 | `rule <finding-id>` | Save an author decision (`--decision`, `--note` supported) |
 | `rulings` | List active, lapsed, and resolved decisions (`--json` supported) |
+| `picks import <file>` | Save author choices as rulings and chapter proposals (`--note`, `--json` supported) |
 | `changes` | Show pending scene edits grouped by chapter (`--json` supported) |
 | `approve` | Save one chapter's pending edits as an approval |
 | `reject` | Save and restore one chapter's pending edits |

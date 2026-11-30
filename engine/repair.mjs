@@ -16,9 +16,10 @@ import { gatesApproval, requireApprovalRules, runRulesOnScenes } from "./rules.m
 import { blockingRuleRegression } from "./rule-regression.mjs";
 import { runVoiceCheck } from "./voice.mjs";
 import { CHARACTER_CHECKS_PATH } from "./character-checks.mjs";
+import { readRulings } from "./rulings.mjs";
 
 export const REPAIR_CONTRACT = '{"edits":[{"scene_id":"<id>","paragraph":1,"finding_ids":["<id>"],"before":"<exact source paragraph>","after":"<replacement paragraph>","reason":"<one sentence>"}],"declined":[{"finding_id":"<id>","reason":"<one sentence>"}]}';
-const paras = (prose) => prose.split(/\n\s*\n/u).filter((part) => part.trim());
+export const repairParagraphs = (prose) => prose.split(/\n\s*\n/u).filter((part) => part.trim());
 const fileHash = (root, path) => existsSync(join(root, path)) ? sha256(readFileSync(join(root, path))) : sha256("");
 const key = (finding) => `${finding.kind}:${finding.rule_id ?? finding.source}:${finding.scene_id}:${finding.paragraph}`;
 const measuredUnit = (finding) => ["scene", "chapter"].includes(finding.measurement?.unit);
@@ -53,8 +54,10 @@ export function repairInputs(root, project, chapter, snapshot = {}) {
   const editorial = existsSync(editorialPath) ? readFileSync(editorialPath, "utf8") : "_No editorial rules._";
   const repairSettings = project.approve_refuses_on === undefined ? project.repair || {}
     : { repair: project.repair || {}, approve_refuses_on: project.approve_refuses_on };
+  const sceneIds = new Set(scenes.map((scene) => scene.id));
+  const rulings = readRulings(root).entries.filter((entry) => sceneIds.has(entry.scene_id));
   const hashes = { chapter_prose: chapterProseHash(scenes, chapter), findings: sha256(JSON.stringify(allFindings)),
-    rules: fileHash(root, "quality/rules.json"), rulings: fileHash(root, "continuity/rulings.json"),
+    rules: fileHash(root, "quality/rules.json"), rulings: sha256(JSON.stringify(rulings)),
     ...(existsSync(join(root, CHARACTER_CHECKS_PATH)) ? { character_checks: fileHash(root, CHARACTER_CHECKS_PATH) } : {}),
     editorial_rules: fileHash(root, "quality/editorial-rules.md"), world_bible: sha256(bible), registry: fileHash(root, "world-bible/characters.json"),
     repair_settings: sha256(JSON.stringify(repairSettings)) };
@@ -63,12 +66,12 @@ export function repairInputs(root, project, chapter, snapshot = {}) {
 
 export function buildRepairPacket(root, project, chapter, { note = "", inputs = repairInputs(root, project, chapter) } = {}) {
   const findings = inputs.findings.map((finding) => {
-    const paragraph = paras(inputs.scenes.find((scene) => scene.id === finding.scene_id)?.prose || "")[finding.paragraph - 1] || "";
+    const paragraph = repairParagraphs(inputs.scenes.find((scene) => scene.id === finding.scene_id)?.prose || "")[finding.paragraph - 1] || "";
     const sentences = readerText(paragraph).match(/[^.!?]+[.!?]*(?:[”"])?/gu) || [];
     const sentence = finding.sentence || finding.line || sentences.find((text) => text.includes(finding.quote))?.trim() || readerText(paragraph);
     return { ...finding, sentence };
   });
-  const prompt = `# REPAIR packet chapter ${chapter}\n\nPropose the smallest repairs. Do not write files or run author commands. Preserve source Markdown and the paragraph count. Net word growth per edit must be at most ${project.repair?.max_growth_words ?? 0}. Cover every targeted finding with edits or one decline, never both. A scene or chapter measurement may appear in several edits, one for each of its listed locations. Other findings must appear exactly once. Only edit listed locations. Meet each numeric goal across the whole measured unit; a partial reduction is useful if the full repair is not possible. Combine findings in the same paragraph into one edit. Explain any decline.\n\n## Editorial rules\n${inputs.editorial}\n\n## Character registry\n${inputs.registry}\n\n## World bible\n${inputs.bible}\n\n## Targeted findings\n${JSON.stringify(findings, null, 2)}\n\n## Author note\n${note || "None."}\n\n## Chapter source Markdown\n${inputs.scenes.flatMap((scene) => paras(scene.prose).map((text, index) => `[${scene.id} p${index + 1}] ${text}`)).join("\n\n")}\n\n## Answer contract\nReturn a fenced \`\`\`json block: ${REPAIR_CONTRACT}`;
+  const prompt = `# REPAIR packet chapter ${chapter}\n\nPropose the smallest repairs. Do not write files or run author commands. Preserve source Markdown and the paragraph count. Net word growth per edit must be at most ${project.repair?.max_growth_words ?? 0}. Cover every targeted finding with edits or one decline, never both. A scene or chapter measurement may appear in several edits, one for each of its listed locations. Other findings must appear exactly once. Only edit listed locations. Meet each numeric goal across the whole measured unit; a partial reduction is useful if the full repair is not possible. Combine findings in the same paragraph into one edit. Explain any decline.\n\n## Editorial rules\n${inputs.editorial}\n\n## Character registry\n${inputs.registry}\n\n## World bible\n${inputs.bible}\n\n## Targeted findings\n${JSON.stringify(findings, null, 2)}\n\n## Author note\n${note || "None."}\n\n## Chapter source Markdown\n${inputs.scenes.flatMap((scene) => repairParagraphs(scene.prose).map((text, index) => `[${scene.id} p${index + 1}] ${text}`)).join("\n\n")}\n\n## Answer contract\nReturn a fenced \`\`\`json block: ${REPAIR_CONTRACT}`;
   return buildPacket("REPAIR", String(chapter), prompt, { ...inputs.hashes, author_note: sha256(note) }, "repair-2");
 }
 
@@ -124,7 +127,7 @@ export function validateRepairEdits(root, project, inputs, answer) {
   for (const [index, candidate] of answer.edits.entries()) {
     const edit = { ...candidate, number: index + 1, word_delta: countWords(candidate.after) - countWords(candidate.before) };
     const scene = inputs.scenes.find((item) => item.id === edit.scene_id);
-    const paragraph = scene && paras(scene.prose)[edit.paragraph - 1];
+    const paragraph = scene && repairParagraphs(scene.prose)[edit.paragraph - 1];
     const location = `${edit.scene_id}:${edit.paragraph}`;
     if (paragraph === undefined || edit.before !== paragraph) { drop(edit, "before does not exactly match the source paragraph"); continue; }
     if (!edit.finding_ids.every((id) => inputs.findings.some((finding) => finding.id === id && locationsOf(finding).some((location) => location.scene_id === edit.scene_id && location.paragraph === edit.paragraph)))) { drop(edit, "unflagged paragraph: a cited finding is not located here"); continue; }
@@ -172,7 +175,7 @@ export function readProposal(root, chapter) {
 export function proposalIsStale(record, inputs) {
   return !record || Object.entries(inputs.hashes).some(([name, hash]) => record.inputs?.[name] !== hash);
 }
-function saveProposal(root, record) {
+export function saveProposal(root, record) {
   const path = proposalPath(root, record.chapter);
   if (existsSync(path)) {
     const archive = join(root, ".weaver", "proposals", "history", `chapter-${record.chapter}-${randomUUID()}.json`);
@@ -235,13 +238,16 @@ export function proposalSummary(record, root = null) {
     ...(record.target_results || []).filter((target) => target.status === "partly-fixed").map((target) => `  Target ${target.finding_id}: ${target.message}`),
     ...record.dropped_edits.map((edit) => `  Dropped edit ${edit.number}, ${edit.scene_id} p${edit.paragraph}: ${edit.why}`),
     ...record.declined.map((item) => `  Declined ${item.finding_id}: ${item.reason}`),
-    ...(record.status !== "accepted" ? [`  Ask again: weaver repair --chapter ${record.chapter} --run`] : [])].join("\n");
+    ...(record.status !== "accepted" ? [record.source === "picks" ? "  Import the picks file again: weaver picks import <file>" : `  Ask again: weaver repair --chapter ${record.chapter} --run`] : [])].join("\n");
 }
 
 export function acceptProposal(root, project, chapter, { edits: selected = null, note = "" } = {}) {
   const record = readProposal(root, chapter);
   const inputs = repairInputs(root, project, chapter);
-  if (!record || proposalIsStale(record, inputs)) throw new Error("This proposal is stale or missing. Ask again for a fresh proposal.");
+  if (!record || proposalIsStale(record, inputs)) {
+    throw new Error(record?.source === "picks" ? "This proposal is stale. Import the picks file again for a fresh proposal."
+      : "This proposal is stale or missing. Ask again for a fresh proposal.");
+  }
   if (record.status !== "ready") throw new Error("This proposal has no ready edits.");
   const pending = pendingChanges(root, project);
   if (pending.chapters.some((item) => item.chapter !== Number(chapter))) throw new Error("Another chapter has pending changes. Approve or reject those first.");

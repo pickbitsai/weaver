@@ -202,15 +202,19 @@ test("accept names the gated warning a chosen subset would leave and preserves d
   assert.ok(acceptProposal(root, project, 1).id);
 });
 
-test("prose, rules, rulings and findings changes stale proposals; reject preserves record and note", async (t) => {
+test("prose, rules, chapter rulings and findings changes stale proposals; reject preserves record and note", async (t) => {
   const { root, project, paths, bytes } = makeBook(t);
   await repairChapter(root, project, { chapter: 1, run: true, onProgress: quiet });
   const record = readProposal(root, 1);
-  for (const name of ["chapter_prose", "rules", "rulings", "findings"]) {
+  for (const name of ["chapter_prose", "rules", "findings"]) {
     const inputs = repairInputs(root, project, 1);
     inputs.hashes[name] = "changed";
     assert.ok(proposalIsStale(record, inputs), name);
   }
+  saveRuling(root, project, collectFindings(root, project, { chapter: 1 }).findings[0], "fix");
+  const afterRuling = repairInputs(root, project, 1);
+  assert.notEqual(record.inputs.rulings, afterRuling.hashes.rulings);
+  assert.ok(proposalIsStale(record, { hashes: { ...record.inputs, rulings: afterRuling.hashes.rulings } }));
   writeFileSync(paths[0], bytes[0].replace("silver", "folded"));
   assert.equal(listProposals(root, project)[0].status, "stale");
   assert.throws(() => acceptProposal(root, project, 1), /stale/u);
