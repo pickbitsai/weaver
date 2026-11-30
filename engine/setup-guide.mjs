@@ -24,7 +24,7 @@ export function classifySetup({ report, project = {}, remotes = [], hostsOnPath 
     ...backupChecks.filter(({ status }) => status !== "pass").flatMap((check) =>
       (check.findings?.length ? check.findings : [{ problem: `${check.title || "Backup"} needs attention`,
         why: "Weaver's health check found a problem with your backup.",
-        fix: "Run `npx weaver backup status` to see what is wrong, or contact PickBits." }])
+        fix: "Run `npx --no-install weaver backup status` to see what is wrong, or contact PickBits." }])
         .map((finding) => ({ ...finding, id: check.id })))
   ];
   for (const { id, problem, why, fix } of report.blocking) {

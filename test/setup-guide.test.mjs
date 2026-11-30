@@ -167,7 +167,7 @@ test("backup guidance keeps R4 problems and fixes, with pre-R4 fallback", () => 
     assert.equal(result.ok, false);
     assert.deepEqual(result.problems, [{ id: "backup", problem: `${title || "Backup"} needs attention`,
       why: "Weaver's health check found a problem with your backup.",
-      fix: "Run `npx weaver backup status` to see what is wrong, or contact PickBits." }]);
+      fix: "Run `npx --no-install weaver backup status` to see what is wrong, or contact PickBits." }]);
   }
 });
 

@@ -49,7 +49,7 @@ the local author page. Ordinary prose edits, notes, checks, and reads stay avail
 `backup setup` is an author command too; see [Backup and restore](#backup-and-restore).
 
 `weaver init` and `weaver hooks install` install the hooks and permission rules.
-Claude's rules use `Bash(npx weaver approve:*)` and the equivalent forms for every
+Claude's rules use `Bash(npx --no-install weaver approve:*)` and the equivalent forms for every
 author command (bare `weaver`, `npx`, `npx --no-install`, and `npx.cmd`).
 `Edit(/.claude/**)` and `Edit(/quality/**)` are anchored to the book's project
 settings, apply to all built-in edit tools, and leave reads available. These use
@@ -85,9 +85,9 @@ Requirements: Node.js 22 or newer. There are no runtime dependencies.
 
 ```bash
 npm install --save-dev github:pickbitsai/weaver
-npx weaver init ./my-book --id my-book --title "My Book"
-npx weaver status --root ./my-book
-npx weaver grounding 1-1 --root ./my-book
+npx --no-install weaver init ./my-book --id my-book --title "My Book"
+npx --no-install weaver status --root ./my-book
+npx --no-install weaver grounding 1-1 --root ./my-book
 ```
 
 ## Setting up a new computer
@@ -166,7 +166,7 @@ refusal. The author can read and decide entirely on the local page.
 
 ## Shareable report
 
-Run `npx weaver report --out my-book-report.html --root ./my-book` from the folder
+Run `npx --no-install weaver report --out my-book-report.html --root ./my-book` from the folder
 that holds the book, or use **Download report** in the studio. The report is one
 self-contained file that opens offline in any browser, supports light and dark
 mode, and prints well with **Print or save as PDF**.
@@ -195,14 +195,14 @@ the finished Word, Markdown, text, or folder source, then run the book and revie
 The original source is read-only and is never changed, moved, or renamed.
 
 ```bash
-npx weaver init ./my-book --id my-book --title "My Book" --empty
-npx weaver import ./finished-book.docx --root ./my-book
-npx weaver run --book --run --root ./my-book
-npx weaver proposals --root ./my-book
-npx weaver studio --root ./my-book
+npx --no-install weaver init ./my-book --id my-book --title "My Book" --empty
+npx --no-install weaver import ./finished-book.docx --root ./my-book
+npx --no-install weaver run --book --run --root ./my-book
+npx --no-install weaver proposals --root ./my-book
+npx --no-install weaver studio --root ./my-book
 # Review the Proposals page, or accept selected edits from an author shell:
-npx weaver proposal accept --chapter 1 --edits 1,3 --root ./my-book
-npx weaver export --format docx --out ./repaired-book.docx --root ./my-book
+npx --no-install weaver proposal accept --chapter 1 --edits 1,3 --root ./my-book
+npx --no-install weaver export --format docx --out ./repaired-book.docx --root ./my-book
 ```
 
 The run checks rules, builds voices, records story-so-far state, runs every
@@ -320,9 +320,9 @@ Quotes whose speaker cannot be determined are excluded from profiles and checks.
 Build profiles from all attributed reader text with:
 
 ```bash
-npx weaver voices build --root ./my-book
-npx weaver voices check --root ./my-book
-npx weaver voices check --pending --root ./my-book
+npx --no-install weaver voices build --root ./my-book
+npx --no-install weaver voices check --root ./my-book
+npx --no-install weaver voices check --pending --root ./my-book
 ```
 
 Profiles record line and word totals, sentence shape, contractions, profanity,
@@ -418,11 +418,11 @@ The author decides what enters the book. AI scene edits stay pending until the
 author approves them, and only one chapter is approved or rejected at a time:
 
 ```bash
-npx weaver changes --root ./my-book
-npx weaver approve --chapter 1 --note "Opening pass" --root ./my-book
-npx weaver reject --chapter 1 --root ./my-book
-npx weaver undo --root ./my-book
-npx weaver history --root ./my-book
+npx --no-install weaver changes --root ./my-book
+npx --no-install weaver approve --chapter 1 --note "Opening pass" --root ./my-book
+npx --no-install weaver reject --chapter 1 --root ./my-book
+npx --no-install weaver undo --root ./my-book
+npx --no-install weaver history --root ./my-book
 ```
 
 `changes` shows the scenes, word changes, and style findings waiting for the
@@ -441,8 +441,8 @@ drive, after every author decision.
 Set it up once from a terminal (`backup setup` is an author command):
 
 ```bash
-npx weaver backup setup --remote https://github.com/your-name/your-book-backup.git --root ./my-book
-npx weaver backup status --root ./my-book
+npx --no-install weaver backup setup --remote https://github.com/your-name/your-book-backup.git --root ./my-book
+npx --no-install weaver backup status --root ./my-book
 ```
 
 Create the private repository first and leave it empty: no README, licence or
@@ -460,7 +460,7 @@ After that, every approval, accepted proposal, undo, ruling, story-state
 acceptance, settings seal, import and release starts a backup in the background.
 The author's action never waits for it and never fails because of it. When the
 studio starts, it backs up anything still waiting, retries a failed backup and
-re-checks a backup older than a day. `npx weaver backup now` backs up straight
+re-checks a backup older than a day. `npx --no-install weaver backup now` backs up straight
 away and says in plain words what to fix when it can't. A backup only ever adds
 to the remote; if the remote has history this computer doesn't, Weaver stops and
 says so instead of overwriting it.
@@ -487,8 +487,8 @@ as in [Quick start](#quick-start), then clone the backup and let doctor check it
 
 ```bash
 git clone https://github.com/your-name/your-book-backup.git my-book
-npx weaver doctor --root ./my-book
-npx weaver backup setup --remote https://github.com/your-name/your-book-backup.git --root ./my-book
+npx --no-install weaver doctor --root ./my-book
+npx --no-install weaver backup setup --remote https://github.com/your-name/your-book-backup.git --root ./my-book
 ```
 
 The last command keeps the new computer backing up to the same place. A backup
@@ -540,9 +540,9 @@ After writing or revising a scene, update its corresponding
 `narrative-state/<chapter>-<scene>.md`, then explicitly accept the derived state:
 
 ```bash
-npx weaver state:accept --root ./my-book
-npx weaver check --root ./my-book
-npx weaver release --root ./my-book --id beta-01
+npx --no-install weaver state:accept --root ./my-book
+npx --no-install weaver check --root ./my-book
+npx --no-install weaver release --root ./my-book --id beta-01
 ```
 
 If an earlier scene changes, `state:status` marks it and all later scenes stale.
@@ -556,16 +556,16 @@ builds packets and checks answers; a configured command-line host does the AI
 work, and the author still accepts the resulting state:
 
 ```bash
-npx weaver state bootstrap --run --root ./my-book
-npx weaver state:accept --through 3-2 --root ./my-book
-npx weaver facts build --root ./my-book
+npx --no-install weaver state bootstrap --run --root ./my-book
+npx --no-install weaver state:accept --through 3-2 --root ./my-book
+npx --no-install weaver facts build --root ./my-book
 ```
 
 For an interactive Claude Code or Codex session, print one packet and submit its answer:
 
 ```bash
-npx weaver packet state --scene 1-1 --root ./my-book
-npx weaver submit <packet-id> --file ./answer.md --root ./my-book
+npx --no-install weaver packet state --scene 1-1 --root ./my-book
+npx --no-install weaver submit <packet-id> --file ./answer.md --root ./my-book
 ```
 
 Answers contain a Markdown narrative-state record and a fenced JSON facts
@@ -624,7 +624,7 @@ For a fresh machine:
    `claude` and finish sign-in for Claude Code. Run `codex login`, choose
    ChatGPT, and verify with `codex login status` for Codex.
 2. Create the book with `weaver init <folder>`, which installs both sets of
-   guards. For an existing book, run `npx weaver hooks install --host both`
+   guards. For an existing book, run `npx --no-install weaver hooks install --host both`
    from its folder. Use `--host claude` or `--host codex` to repair just one.
    The installer merges unrelated configuration and is safe to repeat.
 3. For Claude Code, open the book folder, accept its workspace trust prompt,
@@ -633,10 +633,10 @@ For a fresh machine:
    Type `/hooks`, review and trust each Weaver hook, then restart Codex to load
    the project command rules. New or changed hook definitions require review
    again. `AGENTS.md` is discovered automatically; Weaver leaves it unchanged.
-5. Run `npx weaver doctor`. On Windows, interactive writing needs a writable
+5. Run `npx --no-install weaver doctor`. On Windows, interactive writing needs a writable
    workspace: use `codex --sandbox workspace-write` if doctor reports read-only
    mode. Packet calls stay read-only. PickBits seals the installed book settings
-   at hand-over with `npx weaver guard seal` from the author's own terminal.
+   at hand-over with `npx --no-install weaver guard seal` from the author's own terminal.
 
 Claude uses pre/post edit and shell hooks plus permission denials. Codex uses
 `.codex/hooks.json` and `.codex/rules/weaver.rules`. Its patch handler checks

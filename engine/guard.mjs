@@ -38,8 +38,8 @@ export const WEAVER_DENY_RULES = [
 
 const SETTINGS_REASON = "Weaver's settings can't be changed by the AI; if a rule seems wrong, tell the author so they can rule on the finding.";
 const TOOL_REASON = "Weaver itself is installed and maintained by PickBits; tell the author if it seems broken.";
-const AUTHOR_REASON = "That's the author's decision; ask them to use the author page (npx weaver studio).";
-const BACKUP_REASON = "Choosing where the book is backed up is the author's decision; ask them to run `npx weaver backup setup` in a terminal.";
+const AUTHOR_REASON = "That's the author's decision; ask them to use the author page (npx --no-install weaver studio).";
+const BACKUP_REASON = "Choosing where the book is backed up is the author's decision; ask them to run `npx --no-install weaver backup setup` in a terminal.";
 export const GIT_CREDENTIAL_COMMANDS = ["credential", "credential-manager", "credential-manager-core", "credential-store", "credential-cache", "credential-wincred", "credential-osxkeychain", "credential-libsecret"];
 export const CREDENTIAL_REASON = "Git sign-in details belong to the author, and Weaver never needs them; ask the author if a backup needs signing in.";
 
@@ -49,7 +49,7 @@ export function authorCommandRefusal(command, env = process.env) {
     error: command === "approve" ? "Approving is the author's decision" : "That's the author's decision",
     command,
     why: "Weaver only lets the author approve, reject, undo, rule on findings, accept story state, import a book or picks, release, seal settings or set up backups.",
-    fix: command === "backup setup" ? "Ask the author to run `npx weaver backup setup --remote <address>` in a terminal in the book folder. The author page (`npx weaver studio`) shows whether the book is backed up." : "Ask the author to do this on the author page: run `npx weaver studio` and open http://127.0.0.1:4187. For sealing settings, contact PickBits."
+    fix: command === "backup setup" ? "Ask the author to run `npx --no-install weaver backup setup --remote <address>` in a terminal in the book folder. The author page (`npx --no-install weaver studio`) shows whether the book is backed up." : "Ask the author to do this on the author page: run `npx --no-install weaver studio` and open http://127.0.0.1:4187. For sealing settings, contact PickBits."
   };
 }
 

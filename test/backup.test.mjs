@@ -304,8 +304,8 @@ test("AI can check or retry backup but cannot choose the destination, edit the r
   assert.equal(refused.status, 1);
   const refusal = JSON.parse(refused.stdout);
   assert.match(refusal.error, /author's decision/u);
-  assert.match(refusal.fix, /npx weaver backup setup/u);
-  assert.match(refusal.fix, /npx weaver studio/u);
+  assert.match(refusal.fix, /npx --no-install weaver backup setup/u);
+  assert.match(refusal.fix, /npx --no-install weaver studio/u);
   assert.notEqual(gitResult(root, ["remote", "get-url", BACKUP_REMOTE]).status, 0);
   assert.equal(cli(root, args).status, 0);
   assert.equal(cli(root, ["backup", "now"], env).status, 0);
@@ -618,7 +618,7 @@ test("foreground commands time out politely on a busy lock without writing a rec
   let now = at;
   t.mock.method(Date, "now", () => now += 31_000);
   try {
-    assert.deepEqual(backupNow(root, { timeoutMs: 1 }), { ok: false, configured: true, attempt: null, error: "A backup is already running.", fix: "Check `npx weaver backup status` in a minute." });
+    assert.deepEqual(backupNow(root, { timeoutMs: 1 }), { ok: false, configured: true, attempt: null, error: "A backup is already running.", fix: "Check `npx --no-install weaver backup status` in a minute." });
     assert.throws(() => setupBackup(root, { remote: bare, timeoutMs: 1 }), /A backup is already running\. Try again in a minute\./u);
     assert.equal(readFileSync(join(root, BACKUP_RECORD), "utf8"), before);
   } finally { t.mock.restoreAll(); rmSync(path, { force: true }); }
@@ -1043,7 +1043,7 @@ test("odd backup records normalize safely and CLI status remains plain text", (t
       assert.doesNotMatch(result.stdout + result.stderr, /TypeError|Cannot read|    at /u);
       if (record.attempts.length) {
         assert.match(result.stdout, /the backup didn't go through/u);
-        assert.match(result.stdout, /Run `npx weaver backup now` to try again\./u);
+        assert.match(result.stdout, /Run `npx --no-install weaver backup now` to try again\./u);
       }
     }
   }

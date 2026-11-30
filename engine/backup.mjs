@@ -19,7 +19,7 @@ const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 
 const NOT_CONFIGURED = {
   problem: "Your book isn't backed up yet",
   why: "If this computer is lost or damaged, the book and every approval could be lost with it.",
-  fix: "Create an empty private repository (for example on GitHub), then run `npx weaver backup setup --remote <its address>` in a terminal, or ask PickBits to set it up."
+  fix: "Create an empty private repository (for example on GitHub), then run `npx --no-install weaver backup setup --remote <its address>` in a terminal, or ask PickBits to set it up."
 };
 
 // Git reads these from the environment. A caller (for example an AI that started the studio or ran
@@ -240,10 +240,10 @@ export function describeBackupFailure(output, { trigger = "decision", timedOut =
   let error, fix;
   if (timedOut) {
     error = "The backup took too long and was stopped.";
-    fix = "Check your internet connection, then run `npx weaver backup now`.";
+    fix = "Check your internet connection, then run `npx --no-install weaver backup now`.";
   } else if (/\[rejected\]|non-fast-forward|fetch first|updates were rejected/iu.test(text) && !/remote rejected/iu.test(text)) {
     error = trigger === "setup" ? "Your backup repository already has other files or history in it." : "Your backup has history this computer doesn't have, so Weaver didn't overwrite it.";
-    fix = trigger === "setup" ? "Create a new, empty private repository (don't add a README, licence or .gitignore) and run `npx weaver backup setup --remote <its address>` again." : "Weaver never overwrites a backup. Contact PickBits before changing anything.";
+    fix = trigger === "setup" ? "Create a new, empty private repository (don't add a README, licence or .gitignore) and run `npx --no-install weaver backup setup --remote <its address>` again." : "Weaver never overwrites a backup. Contact PickBits before changing anything.";
   } else if (/remote rejected|hook declined|protected branch/iu.test(text)) {
     error = "Your backup service refused the backup.";
     fix = "Check the repository's settings (for example branch protection on GitHub), or contact PickBits.";
@@ -252,16 +252,16 @@ export function describeBackupFailure(output, { trigger = "decision", timedOut =
     fix = "Add this computer's SSH key to your GitHub account, or use the https address and sign in with Git Credential Manager.";
   } else if (/authentication failed|could not read (?:username|password)|terminal prompts disabled|interactivity has been disabled|invalid username or password|logon failed|returned error: 40[13]|permission to \S+ denied|access denied|not authorized|unauthorized/iu.test(text)) {
     error = "Your backup service didn't accept your sign-in.";
-    fix = "Sign in again with Git Credential Manager, which comes with Git for Windows: run `npx weaver backup setup --remote <address>` in a terminal and sign in to GitHub when it asks. Weaver never stores your password or token.";
+    fix = "Sign in again with Git Credential Manager, which comes with Git for Windows: run `npx --no-install weaver backup setup --remote <address>` in a terminal and sign in to GitHub when it asks. Weaver never stores your password or token.";
   } else if (/repository not found|does not appear to be a git repository|invalid gitfile format|not a git repository|returned error: 404|not found|no such file or directory|does not exist/iu.test(text)) {
     error = "Weaver couldn't find your backup repository.";
     fix = "Check the backup address. On GitHub, make sure the private repository exists and that you're signed in to the account that owns it. For a backup folder, create it first, outside the book folder (ideally on another drive), with `git init --bare <folder>`.";
   } else if (/could not resolve|unable to access|failed to connect|connection (?:timed out|refused|reset)|network is unreachable|timed out|ssl|proxy|could not read from remote repository|early eof|remote end hung up/iu.test(text)) {
     error = "Weaver couldn't reach your backup service.";
-    fix = "Check your internet connection, then run `npx weaver backup now`.";
+    fix = "Check your internet connection, then run `npx --no-install weaver backup now`.";
   } else {
     error = "The backup didn't go through.";
-    fix = "Run `npx weaver backup now` to try again. If it keeps failing, contact PickBits.";
+    fix = "Run `npx --no-install weaver backup now` to try again. If it keeps failing, contact PickBits.";
   }
   return { error, fix, detail };
 }
@@ -270,7 +270,7 @@ const freshRecord = () => ({ remote_name: BACKUP_REMOTE, attempts: [], last_succ
 const plainObject = (value) => value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype;
 const validSuccess = (value) => plainObject(value) && ["at", "commit", "branch"].every((key) => typeof value[key] === "string");
 const attemptError = (attempt) => typeof attempt?.error === "string" && attempt.error ? attempt.error : "the backup didn't go through";
-const attemptFix = (attempt) => typeof attempt?.fix === "string" && attempt.fix ? attempt.fix : "Run `npx weaver backup now` to try again.";
+const attemptFix = (attempt) => typeof attempt?.fix === "string" && attempt.fix ? attempt.fix : "Run `npx --no-install weaver backup now` to try again.";
 export function readBackupRecord(root) {
   const path = join(root, BACKUP_RECORD);
   if (!existsSync(path)) return null;
@@ -380,20 +380,20 @@ function pushOnce(root, { trigger, interactive, timeoutMs, expected }) {
   let branch = null, commit = null;
   const finish = (fields) => ({ at: new Date().toISOString(), trigger, commit, branch, ...fields, seconds: Math.round((Date.now() - started) / 10) / 100 });
   const failed = (error, fix, detail = null) => finish({ result: "failed", error, fix, detail });
-  const unavailable = () => failed("Git isn't available on this computer.", "Install Git, then run `npx weaver backup now`.");
+  const unavailable = () => failed("Git isn't available on this computer.", "Install Git, then run `npx --no-install weaver backup now`.");
   const remote = git(root, ["remote", "get-url", BACKUP_REMOTE]);
   if (remote.error?.code === "ENOENT") return unavailable();
-  if (remote.status !== 0) return failed("The backup address is missing from your book's Git settings.", "Run `npx weaver backup setup --remote <address>` again in a terminal.");
-  const addressChanged = () => failed("Git would send your backup to a different address than the one you set up, so Weaver stopped.", "Run `npx weaver backup setup --remote <your backup address>` again in a terminal to confirm where your book is backed up, or contact PickBits.");
+  if (remote.status !== 0) return failed("The backup address is missing from your book's Git settings.", "Run `npx --no-install weaver backup setup --remote <address>` again in a terminal.");
+  const addressChanged = () => failed("Git would send your backup to a different address than the one you set up, so Weaver stopped.", "Run `npx --no-install weaver backup setup --remote <your backup address>` again in a terminal to confirm where your book is backed up, or contact PickBits.");
   const effective = effectivePushUrls(root);
   if (!addressMatches(root, expected, effective)) return addressChanged();
   const folder = localBackupPath(effective.urls[0], root);
-  if (folder && insideBook(root, folder)) return failed("Your backup address points into the book itself, so it isn't a separate copy.", "Run `npx weaver backup setup --remote <address>` in a terminal with a private repository or a folder on another drive.");
+  if (folder && insideBook(root, folder)) return failed("Your backup address points into the book itself, so it isn't a separate copy.", "Run `npx --no-install weaver backup setup --remote <address>` in a terminal with a private repository or a folder on another drive.");
   const symbolic = git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
   if (symbolic.status !== 0) return failed("Your book isn't on a branch right now, so Weaver can't back it up.", "Contact PickBits.");
   branch = symbolic.stdout.trim();
   const saved = git(root, ["rev-parse", "--verify", `refs/heads/${branch}`]);
-  if (saved.status !== 0) return failed("Your book has no saved history yet, so there is nothing to back up.", "Approve a chapter first, then run `npx weaver backup now`.");
+  if (saved.status !== 0) return failed("Your book has no saved history yet, so there is nothing to back up.", "Approve a chapter first, then run `npx --no-install weaver backup now`.");
   commit = saved.stdout.trim();
   const env = interactive ? backupGitEnv() : { ...backupGitEnv(), GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
   // The timeout stops git itself; a stalled https transfer must also end on its own, or its
@@ -417,7 +417,7 @@ function pushOnce(root, { trigger, interactive, timeoutMs, expected }) {
     if (received !== commit) {
       putBack();
       if (confirm.status !== 0) return finish({ result: "failed", ...describeBackupFailure(`${confirm.stderr || ""}\n${confirm.stdout || ""}`, { trigger, timedOut: confirm.error?.code === "ETIMEDOUT" }) });
-      return failed("Your backup didn't have the latest decisions when Weaver checked it after the backup.", "Run `npx weaver backup now` to try again. If it keeps happening, contact PickBits.");
+      return failed("Your backup didn't have the latest decisions when Weaver checked it after the backup.", "Run `npx --no-install weaver backup now` to try again. If it keeps happening, contact PickBits.");
     }
     git(root, ["update-ref", tracking, commit]);
     return finish({ result: "ok", error: null, fix: null, detail: null });
@@ -474,9 +474,9 @@ export function setupBackup(root, { remote, interactive = true, timeoutMs = SETU
 }
 
 export function backupNow(root, { interactive = false, timeoutMs = BACKUP_TIMEOUT_MS, trigger = "now" } = {}) {
-  if (!readBackupRecord(root)) return { ok: false, configured: false, attempt: null, error: "Your book isn't backed up yet.", fix: "Ask the author to run `npx weaver backup setup --remote <address>` in a terminal in the book folder." };
+  if (!readBackupRecord(root)) return { ok: false, configured: false, attempt: null, error: "Your book isn't backed up yet.", fix: "Ask the author to run `npx --no-install weaver backup setup --remote <address>` in a terminal in the book folder." };
   ensureBackupFilesIgnored(root);
-  if (!waitForLock(root, timeoutMs)) return { ok: false, configured: true, attempt: null, error: "A backup is already running.", fix: "Check `npx weaver backup status` in a minute." };
+  if (!waitForLock(root, timeoutMs)) return { ok: false, configured: true, attempt: null, error: "A backup is already running.", fix: "Check `npx --no-install weaver backup status` in a minute." };
   try {
     const record = readBackupRecord(root) || freshRecord();
     const attempt = pushOnce(root, { trigger, interactive, timeoutMs, expected: expectedAddress(record) });
@@ -555,14 +555,14 @@ export function backupStatus(root, { now = Date.now() } = {}) {
   const last_attempt = record.attempts.at(-1) || null, last_success = record.last_success;
   const problems = [], states = [];
   const problem = (state, problem, why, fix) => { states.push(state); problems.push({ problem, why, fix }); };
-  if (!remote_url) problem("remote-missing", "The backup address is missing from your book's Git settings", "Weaver can't back up the book without it.", "Run `npx weaver backup setup --remote <address>` again in a terminal.");
+  if (!remote_url) problem("remote-missing", "The backup address is missing from your book's Git settings", "Weaver can't back up the book without it.", "Run `npx --no-install weaver backup setup --remote <address>` again in a terminal.");
   else {
-    if (!addressMatches(root, expectedAddress(record))) problem("address-changed", "Your backup address was changed outside Weaver", "Weaver can't be sure your latest decisions reach the backup you chose, so it stopped backing up.", "Run `npx weaver backup setup --remote <your backup address>` again in a terminal, or contact PickBits.");
+    if (!addressMatches(root, expectedAddress(record))) problem("address-changed", "Your backup address was changed outside Weaver", "Weaver can't be sure your latest decisions reach the backup you chose, so it stopped backing up.", "Run `npx --no-install weaver backup setup --remote <your backup address>` again in a terminal, or contact PickBits.");
     else if (last_attempt?.result === "failed") problem("failed", `Your last backup failed ${relativeTime(last_attempt.at, now)}: ${attemptError(last_attempt).replace(/\.$/u, "")}`, "Your latest decisions may be saved only on this computer.", attemptFix(last_attempt));
     const overdue = unpushed.overdue_decisions;
-    if (overdue) problem("behind", `${overdue} author decision${overdue === 1 ? " has" : "s have"} not reached your backup for over an hour`, "Until they do, they are saved only on this computer.", "Run `npx weaver backup now` in a terminal, or restart the studio. If the backup fails, Weaver says what to fix.");
-    if (last_success && now - Date.parse(last_success.at) > 86400_000) problem("stale", `Your last successful backup was ${relativeTime(last_success.at, now)}`, "Weaver hasn't confirmed for over a day that your backup still works.", "Run `npx weaver backup now` in a terminal, or restart the studio; it checks the backup when it starts.");
-    if (!record.attempts.length) problem("unchecked", "Your backup hasn't been checked yet", "Weaver hasn't confirmed that your backup works.", "Run `npx weaver backup now` in a terminal.");
+    if (overdue) problem("behind", `${overdue} author decision${overdue === 1 ? " has" : "s have"} not reached your backup for over an hour`, "Until they do, they are saved only on this computer.", "Run `npx --no-install weaver backup now` in a terminal, or restart the studio. If the backup fails, Weaver says what to fix.");
+    if (last_success && now - Date.parse(last_success.at) > 86400_000) problem("stale", `Your last successful backup was ${relativeTime(last_success.at, now)}`, "Weaver hasn't confirmed for over a day that your backup still works.", "Run `npx --no-install weaver backup now` in a terminal, or restart the studio; it checks the backup when it starts.");
+    if (!record.attempts.length) problem("unchecked", "Your backup hasn't been checked yet", "Weaver hasn't confirmed that your backup works.", "Run `npx --no-install weaver backup now` in a terminal.");
   }
   const state = states[0] || (unpushed.commits ? "waiting" : "up-to-date");
   let summary;
@@ -588,7 +588,7 @@ export function backupDoctorCheck(root, { now = Date.now(), inGit = true } = {})
     const { problems, summary } = inGit ? backupStatus(root, { now }) : unconfiguredStatus();
     return { ...base, status: problems.length ? "warning" : "pass", findings: problems.map((item) => ({ ...base, ...item })), summary };
   } catch {
-    return { ...base, status: "warning", findings: [{ ...base, problem: "Your backup couldn't be checked", why: "Weaver couldn't read its backup record or the book's Git settings.", fix: "Run `npx weaver backup status` to see the details, or contact PickBits." }], summary: "Backup: your backup couldn't be checked" };
+    return { ...base, status: "warning", findings: [{ ...base, problem: "Your backup couldn't be checked", why: "Weaver couldn't read its backup record or the book's Git settings.", fix: "Run `npx --no-install weaver backup status` to see the details, or contact PickBits." }], summary: "Backup: your backup couldn't be checked" };
   }
 }
 

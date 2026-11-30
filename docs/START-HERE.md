@@ -198,7 +198,7 @@ PickBits does this with you the first time.
 5. Open a terminal in your book folder and type (with your address):
 
 ```sh
-npx weaver backup setup --remote https://github.com/your-name/the-salt-road.git
+npx --no-install weaver backup setup --remote https://github.com/your-name/the-salt-road.git
 ```
 
 On Windows, type `npx.cmd` instead of `npx`. The first time, GitHub may ask you
@@ -216,7 +216,7 @@ to sign in.
    The AI works on one chapter at a time. Weaver checks every edit as it happens
    and stops edits that would break your book's rules.
 3. **Review on the author page.** Ask your AI to open the Weaver author page, or
-   open a terminal in your book folder and type `npx weaver studio` (on Windows,
+   open a terminal in your book folder and type `npx --no-install weaver studio` (on Windows,
    `npx.cmd weaver studio`), then open
    [http://127.0.0.1:4187](http://127.0.0.1:4187) in your web browser. Keep that
    terminal open while you use the page. **Changes** shows your approved text and

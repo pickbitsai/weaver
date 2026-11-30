@@ -174,7 +174,7 @@ for (const marker of AI_HOST_ENV) test(`CLI refuses every author button when ${m
     const output = JSON.parse(result.stdout);
     assert.match(output.error, /author's decision/u);
     assert.match(output.why, /only lets the author/u);
-    assert.match(output.fix, /npx weaver studio/u);
+    assert.match(output.fix, /npx --no-install weaver studio/u);
   }
   const plain = cli(root, ["approve"], { ...authorEnv(), [marker]: "1" });
   assert.match(plain.stdout, /^error: .+\nwhy: .+\nfix: /u);
