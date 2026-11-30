@@ -1,6 +1,6 @@
 {
   "name": "@pickbitsai/weaver",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "description": "PickBits Weaver: a provenance-aware, revision-safe book writing pipeline",
   "keywords": [
     "agentic-workflow",

@@ -28,7 +28,9 @@ These are requirements, not suggestions:
    history and can be undone. `weaver init` sets this up for you.
    The book can live in a subfolder of a larger Git project, and Weaver reads and commits only the book's own files.
 2. **Weaver is installed as a package, never copied into your book.** The AI
-   that works on your book cannot change the tool.
+   that works on your book cannot change the tool. Run it as `npx --no-install weaver …`:
+   without `--no-install`, npx in a folder where Weaver isn't installed downloads and runs an
+   unrelated public package that is also named weaver.
 3. **You work with an AI that can run commands,** such as Claude Code or local Codex. Chat
    windows that can't run Weaver aren't supported.
 4. **Your original files are never changed.** Import reads them; export writes

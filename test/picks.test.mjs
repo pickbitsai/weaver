@@ -221,7 +221,7 @@ test("all fix, intended and allow rulings enter one Git commit", (t) => {
   assert.deepEqual(result.rulings.saved, { fix: 1, intended: 1, allow: 1 });
   assert.equal(Number(git(root, "rev-list", "--count", "HEAD")), count + 1);
   assert.equal(git(root, "log", "-1", "--format=%s"), "Rulings from picks: 3 (fix 1, intended 1, allow 1)");
-  assert.match(git(root, "log", "-1", "--format=%B"), /Approved-with: PickBits Weaver 0\.3\.8/u);
+  assert.match(git(root, "log", "-1", "--format=%B"), /Approved-with: PickBits Weaver 0\.3\.9/u);
   assert.equal(git(root, "show", "--format=", "--name-only", "HEAD"), "continuity/rulings.json");
 });
 

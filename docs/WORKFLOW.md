@@ -80,6 +80,15 @@ until you accept each chapter on the **Proposals** page or run
 `weaver proposal accept --chapter N`. Weaver checks the whole chapter again
 when you accept.
 
+A whole-book import or preview checks every pick against every rule and can take
+several minutes. The terminal prints each chapter as it is checked; Studio shows
+"checking chapter N (i of M)" and keeps the last result after a reload. While an
+import runs, Studio refuses other changes until it finishes.
+
+An edit that would make a blocking check flag a different paragraph instead is
+dropped, even if the number of findings stays the same; the dropped reason names
+the paragraph.
+
 - **Already in the book** means the current paragraph already matches the
   replacement you chose.
 - **Skipped** explains which passages changed after the picks were made or
