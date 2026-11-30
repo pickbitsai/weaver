@@ -14,6 +14,8 @@ const calls = (root) => JSON.parse(readFileSync(join(root, ".weaver", "proposal-
 
 test("whole-book run retries two real fake-host timeouts, then resumes with zero host calls", async (t) => {
   const { root, project } = makeBook(t, { mode: "timeouts" });
+  // The two slow calls sleep 6 s; 3 s still times them out but leaves the normal calls room on a busy machine.
+  project.host.timeout_seconds = 3;
   mkdirSync(join(root, "quality", "reviewers"), { recursive: true });
   writeFileSync(join(root, "quality", "reviewers", "map-clarity.md"), "---\nid: map-clarity\ntitle: Map clarity\nverdicts: [CLEAR, FLAGS]\ncontext: [world-bible]\nqueue: definite\n---\nCheck whether references to the map are clear.\n");
   const waits = [];
