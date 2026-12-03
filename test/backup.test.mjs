@@ -114,7 +114,7 @@ test("setup copies history, hides its record, and rejects unsafe addresses witho
   assert.equal(normalPath(address), normalPath(bare));
   const record = readBackupRecord(root);
   assert.equal(record.$schema, "https://pickbits.ai/schemas/weaver/backup-1.json");
-  assert.equal(record.generator, "PickBits Weaver 0.3.9");
+  assert.equal(record.generator, "PickBits Weaver 0.3.10");
   assert.equal(record.remote_name, "weaver-backup");
   assert.equal(record.attempts.length, 1);
   assert.equal(record.attempts[0].result, "ok");
@@ -1299,7 +1299,8 @@ test("a studio started with XDG_CONFIG_HOME and HOME backs up the author's appro
   writeCallerSettings(join(cfg, "git", "config"), settings);
   writeCallerSettings(join(home, ".gitconfig"), settings);
   const previous = head(root);
-  const proof = gitResult(root, ["commit", "--allow-empty", "-qm", "fixture check"], { ...process.env, XDG_CONFIG_HOME: cfg });
+  // Give this control an empty home so the user's Git settings cannot override the fixture hook.
+  const proof = gitResult(root, ["commit", "--allow-empty", "-qm", "fixture check"], { ...process.env, XDG_CONFIG_HOME: cfg, HOME: base, USERPROFILE: base });
   assert.notEqual(proof.status, 0);
   assert.equal(head(root), previous);
   const restore = overrideEnv(t, { XDG_CONFIG_HOME: cfg, HOME: home, USERPROFILE: home });

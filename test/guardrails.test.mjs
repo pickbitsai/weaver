@@ -196,6 +196,8 @@ test("AI hosts can check picks, and the CLI and shell hooks reserve import for t
   const optionFirst = cli(root, ["picks", "--note", "Synthetic note", "import", "picks.json", "--json"], env);
   assert.equal(optionFirst.status, 1, optionFirst.stderr || optionFirst.stdout);
   assert.match(JSON.parse(optionFirst.stdout).why, /only lets the author/u);
+  allowed(shell(root, "npx --no-install weaver picks check x.json --ready"));
+  denied(shell(root, "npx --no-install weaver picks import x.json"));
   for (const launcher of ["weaver", "npx weaver", "npx.cmd weaver", "node node_modules/@pickbitsai/weaver/scripts/weaver.mjs"]) {
     allowed(shell(root, `${launcher} picks check picks.json --json`));
     denied(shell(root, `${launcher} picks import picks.json --json`));

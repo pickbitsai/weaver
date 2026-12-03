@@ -17,7 +17,7 @@ import { loadScenes } from "./manuscript.mjs";
 import { readJson, readProject } from "./project.mjs";
 import { parseEscapedProse } from "./prose.mjs";
 import { readRulings, saveRuling } from "./rulings.mjs";
-import { picksSummary, validatePicks } from "./picks.mjs";
+import { archiveReadyPicks, picksSummary, readReadyPicks, validatePicks } from "./picks.mjs";
 import { writeRecord } from "./records.mjs";
 import { acceptNarrativeState, narrativeStateStatus, readFactsLedger, statePath } from "./state.mjs";
 import { attributeDialogue } from "./voice.mjs";
@@ -177,8 +177,27 @@ function changedParagraphs(scene, styleFindings) {
   return rows.join("");
 }
 
+function picksPage(root, project) {
+  let card = "";
+  try {
+    const ready = readReadyPicks(root)?.record;
+    if (ready) {
+      validatePicks(ready.picks, project);
+      const { chapters_checked, picks_ready } = ready.summary;
+      const chapters = `${chapters_checked} ${chapters_checked === 1 ? "chapter" : "chapters"}`;
+      const picks = `${picks_ready} ${picks_ready === 1 ? "pick" : "picks"}`;
+      // The studio runs on the author's computer, so its local time is the author's.
+      const at = new Date(ready.checked_at), two = (n) => String(n).padStart(2, "0");
+      const when = `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`;
+      card = `<section id="picks-ready"><h2>Ready to import</h2><p>${esc(ready.file_name)}, checked <time datetime="${esc(ready.checked_at)}">${esc(when)}</time>: ${esc(chapters)}, ${esc(picks)} ready.</p><button type="button" id="picks-ready-import" data-sha256="${esc(ready.sha256)}">Import these picks</button></section>`;
+    }
+  } catch { /* The author can still choose a file if the checked copy is unreadable. */ }
+  const note = '<label for="picks-note">Author note (optional)</label><input id="picks-note" type="text" maxlength="1000">';
+  return `<h1>Import picks</h1><p>Bring in choices you made in another writing tool. Weaver records the rulings and prepares chapter proposals for you to review and accept.</p>${card ? note + card : ""}<form id="picks-import"><label for="picks-file">${card ? "Or choose a different file" : "Picks file"}</label><input id="picks-file" type="file" accept=".json,application/json" required>${card ? "" : note}<div class="actions"><button type="submit">Import picks</button></div></form><section id="picks-result" hidden><h2>Import result</h2><pre id="picks-summary"></pre><p><a href="/proposals">Open Proposals</a></p></section>`;
+}
+
 function pageBody(path, root, project, job) {
-  if (path === "/picks") return '<h1>Import picks</h1><p>Bring in choices you made in another writing tool. Weaver records the rulings and prepares chapter proposals for you to review and accept.</p><form id="picks-import"><label for="picks-file">Picks file</label><input id="picks-file" type="file" accept=".json,application/json" required><label for="picks-note">Author note (optional)</label><input id="picks-note" type="text" maxlength="1000"><div class="actions"><button type="submit">Import picks</button></div></form><section id="picks-result" hidden><h2>Import result</h2><pre id="picks-summary"></pre><p><a href="/proposals">Open Proposals</a></p></section>';
+  if (path === "/picks") return picksPage(root, project);
   const scenes = loadScenes(root, project), characters = loadCharacters(root).characters;
   const findings = collectFindings(root, project, { all: true });
   const pending = describePendingChanges(root, project);
@@ -329,7 +348,7 @@ export async function startStudio({ root = process.cwd(), port = null, createPic
     json(response, 409, { error: "A picks import is running. Wait for it to finish." });
     return true;
   }
-  function startPicks(picks, note) {
+  function startPicks(picks, note, ready) {
     const worker = createPicksWorker(new URL("./picks-worker.mjs", import.meta.url), { workerData: { root, picks, note } });
     const status = { ...idlePicks, state: "running", started_at: new Date().toISOString() };
     currentPicks = status;
@@ -338,8 +357,19 @@ export async function startStudio({ root = process.cwd(), port = null, createPic
       status.state = error ? "failed" : "done";
       status.message = result ? picksSummary(result) : null;
       status.error = error ? localMessage(error, root) : null;
+      const finished_at = new Date().toISOString();
+      const saveStatus = () => writeRecord(picksRecord, { ...status, finished_at, result });
       try {
-        writeRecord(picksRecord, { ...status, finished_at: new Date().toISOString(), result });
+        saveStatus();
+        if (result && ready) {
+          try { archiveReadyPicks(root, ready); }
+          catch (error) {
+            status.state = "failed";
+            status.message = null;
+            status.error = localMessage(`Picks were imported. Could not archive the checked file: ${error.message}`, root);
+            saveStatus();
+          }
+        }
       } catch (error) {
         status.state = "failed";
         status.message = null;
@@ -391,8 +421,14 @@ export async function startStudio({ root = process.cwd(), port = null, createPic
       const liveProject = readProject(root);
       if (currentJob?.state === "running") { json(response, 409, { error: "A job is already running. Wait for it to finish." }); return; }
       if (path === "/api/picks") {
-        const picks = validatePicks(data.picks, liveProject);
-        startPicks(picks, data.note || "");
+        let ready;
+        if (data.ready === true) {
+          ready = readReadyPicks(root);
+          if (!ready) { json(response, 404, { error: "There are no picks ready to import. Ask your AI to get them ready again." }); return; }
+          if (data.sha256 !== ready.record.sha256) { json(response, 409, { error: "The picks ready to import changed since this page loaded. Reload the page." }); return; }
+        }
+        const picks = validatePicks(ready ? ready.record.picks : data.picks, liveProject);
+        startPicks(picks, data.note || "", ready);
         json(response, 202, { message: "Import started." });
       } else if (path === "/api/proposals/accept") {
         const result = acceptProposal(root, liveProject, Number(data.chapter), { edits: data.edits ?? null, note: data.note || "" });

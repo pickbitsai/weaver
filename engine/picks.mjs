@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Mark Pickering and PICKBITS LLC. Part of PickBits Weaver.
+import { randomUUID } from "node:crypto";
+import { linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { collectFindings } from "./findings.mjs";
+import { GENERATOR, SCHEMA_BASE } from "./identity.mjs";
 import { loadScenes, sha256 } from "./manuscript.mjs";
+import { writeRecord, writeTextRecord } from "./records.mjs";
 import { repairInputs, repairParagraphs, saveProposal, validateRepairEdits } from "./repair.mjs";
 import { gatesApproval } from "./rules.mjs";
 import { saveRulings } from "./rulings.mjs";
@@ -9,14 +14,20 @@ import { saveRulings } from "./rulings.mjs";
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const hasText = (value) => typeof value === "string" && value.trim().length > 0;
 const isoTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/iu;
+const readySchema = SCHEMA_BASE + "picks-ready-1.json";
+const picksDirectory = (root) => join(root, ".weaver", "picks");
 
-export function validatePicks(input, project) {
+function parsePicks(input) {
   if (typeof input === "string") {
     try { input = JSON.parse(input); }
     catch { throw new Error("The picks file must contain valid JSON."); }
   }
   if (!isObject(input) || input.schema !== "weaver.picks/v1") throw new Error('The picks file must have schema "weaver.picks/v1".');
-  const { schema, project_id, made_at, made_by, picks, not_imported } = input;
+  return input;
+}
+
+export function validatePicks(input, project) {
+  const { schema, project_id, made_at, made_by, picks, not_imported } = parsePicks(input);
   if (project_id !== undefined && project_id !== project.project_id) throw new Error("The picks file project_id does not match this book.");
   if (typeof made_at !== "string" || !isoTime.test(made_at) || !Number.isFinite(Date.parse(made_at))) throw new Error("The picks file needs made_at as an ISO date and time.");
   if (!hasText(made_by)) throw new Error("The picks file needs made_by as text.");
@@ -68,7 +79,7 @@ function validateInPassingOrder(root, project, inputs, edits, rulings) {
   return checked;
 }
 
-export function importPicks(root, project, input, { note = "", dryRun = false, onProgress } = {}) {
+export function importPicks(root, project, input, { note = "", dryRun = false, onProgress, onSkippedPick } = {}) {
   const file = validatePicks(input, project);
   const picks_sha256 = sha256(canonicalJson(file));
   const collected = collectFindings(root, project, { all: true });
@@ -86,6 +97,7 @@ export function importPicks(root, project, input, { note = "", dryRun = false, o
       if (current === after) { already_in_book.push({ label, scene_id, paragraph }); continue; }
       if (current !== before) {
         skipped.push({ label, why: "the passage has changed since these picks were made", finding_ids });
+        onSkippedPick?.();
         continue;
       }
     }
@@ -95,7 +107,10 @@ export function importPicks(root, project, input, { note = "", dryRun = false, o
     if (inactive.length) {
       skipped.push({ label, why: decision === "fix" && !open.length ? "none of its findings are open any more" : "these findings are no longer open", finding_ids: inactive });
     }
-    if (!open.length) continue;
+    if (!open.length) {
+      onSkippedPick?.();
+      continue;
+    }
     const reason = pick.reason || pick.label || "Chosen by the author";
     for (const id of open) items.push({ finding: active.get(id), decision, note: decision === "fix" ? reason : pick.note });
     if (decision === "fix") {
@@ -131,6 +146,70 @@ export function importPicks(root, project, input, { note = "", dryRun = false, o
   return { ...(dryRun ? { dry_run: true } : {}), picks_sha256, rulings: { saved, already_recorded }, chapters, already_in_book, skipped, not_imported: file.not_imported ?? [] };
 }
 
+export function importPicksFile(root, project, path, { ready = false, ...options } = {}) {
+  const bytes = readFileSync(path);
+  const picks = parsePicks(bytes.toString("utf8"));
+  if (!ready) return importPicks(root, project, picks, options);
+  let skippedPicks = 0;
+  const result = importPicks(root, project, picks, { ...options, dryRun: true, onSkippedPick() { skippedPicks++; } });
+
+  const metadata = { file_name: basename(path), sha256: sha256(bytes), checked_at: new Date().toISOString() };
+  const summary = { chapters_checked: result.chapters.length, picks_ready: 0, picks_refused: skippedPicks, chapters_still_blocking: 0 };
+  for (const { ready, dropped, still_blocking } of result.chapters) {
+    summary.picks_ready += ready;
+    summary.picks_refused += dropped.length;
+    if (still_blocking.length) summary.chapters_still_blocking++;
+  }
+  const dir = picksDirectory(root);
+  mkdirSync(dir, { recursive: true });
+  try {
+    writeFileSync(join(dir, ".gitignore"), "/.gitignore\n/ready.json\n/ready-imported.json\n/ready.json.*.tmp\n/ready-imported.json.*.tmp\n", { flag: "wx" });
+  } catch (error) { if (error.code !== "EEXIST") throw error; }
+  writeRecord(join(dir, "ready.json"), { schema: readySchema, generator: GENERATOR, ...metadata, summary, picks });
+  return { ...result, ready: metadata };
+}
+
+export function readReadyPicks(root) {
+  let text;
+  try { text = readFileSync(join(picksDirectory(root), "ready.json"), "utf8"); }
+  catch (error) { if (error.code === "ENOENT") return null; throw error; }
+  const record = JSON.parse(text);
+  const counts = ["chapters_checked", "picks_ready", "picks_refused", "chapters_still_blocking"];
+  if (record?.schema !== readySchema || !hasText(record.generator) || !hasText(record.file_name) ||
+      typeof record.sha256 !== "string" || !/^[0-9a-f]{64}$/u.test(record.sha256) ||
+      typeof record.checked_at !== "string" || !isoTime.test(record.checked_at) || !Number.isFinite(Date.parse(record.checked_at)) ||
+      !counts.every((key) => Number.isSafeInteger(record.summary?.[key]) && record.summary[key] >= 0) ||
+      !isObject(record.picks)) throw new Error("The ready picks record is invalid.");
+  return { record, text };
+}
+
+export function archiveReadyPicks(root, chosen) {
+  const dir = picksDirectory(root);
+  const path = join(dir, "ready.json");
+  const archive = join(dir, "ready-imported.json");
+  const taken = path + "." + randomUUID() + ".tmp";
+  let claimed = false;
+  try {
+    if (readFileSync(path, "utf8") === chosen.text) {
+      renameSync(path, taken);
+      claimed = true;
+    }
+  } catch (error) { if (error.code !== "ENOENT") throw error; }
+  if (claimed) {
+    const restore = () => {
+      try { linkSync(taken, path); }
+      catch (error) { if (error.code !== "EEXIST") throw error; } // A newer check owns ready.json.
+      unlinkSync(taken);
+    };
+    try {
+      // A check may have published between the first read and the claim.
+      if (readFileSync(taken, "utf8") === chosen.text) return renameSync(taken, archive);
+    } catch (error) { restore(); throw error; }
+    restore();
+  }
+  writeTextRecord(archive, chosen.text);
+}
+
 export function picksSummary(result) {
   const { saved, already_recorded } = result.rulings;
   const lines = [
@@ -147,5 +226,6 @@ export function picksSummary(result) {
   for (const item of result.not_imported) lines.push("Not imported: " + item.label + " (" + item.kind + ")");
   lines.push("Accept each chapter on the studio's Proposals page, or with weaver proposal accept --chapter N.");
   if (result.dry_run) lines.push("To import, the author runs weaver picks import <file> or uses Import picks on the studio page.");
+  if (result.ready) lines.push("Ready to import: on the author page, open Import picks and click Import these picks.");
   return lines.join("\n");
 }

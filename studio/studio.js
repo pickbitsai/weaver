@@ -20,7 +20,32 @@ async function post(route, data) {
   } catch { message.textContent = "The local studio did not respond. Reload the page and try again."; }
   message.scrollIntoView({ block: "nearest" });
 }
-const picksButton = document.querySelector("#picks-import button");
+const picksButton = document.querySelector('#picks-import button[type="submit"]');
+function disablePicksButtons(disabled) {
+  picksButton.disabled = disabled;
+  const ready = document.getElementById("picks-ready-import");
+  if (ready) ready.disabled = disabled;
+}
+
+async function refreshReadyPicks() {
+  // Refresh just the choice so the shared note, chosen upload and result stay on screen.
+  const response = await fetch("/picks", { cache: "no-store" });
+  if (!response.ok) throw new Error("The ready picks could not be refreshed.");
+  const next = new DOMParser().parseFromString(await response.text(), "text/html");
+  const form = document.getElementById("picks-import");
+  const note = document.getElementById("picks-note");
+  const noteLabel = document.querySelector('label[for="picks-note"]');
+  const label = document.querySelector('label[for="picks-file"]');
+  const ready = next.getElementById("picks-ready");
+  document.getElementById("picks-ready")?.remove();
+  if (ready) {
+    if (form.contains(note)) form.before(noteLabel, note);
+    form.before(ready);
+  } else if (!form.contains(note)) {
+    document.getElementById("picks-file").after(noteLabel, note);
+  }
+  label.textContent = next.querySelector('label[for="picks-file"]').textContent;
+}
 async function pollPicks(scrollOnFinish = false) {
   try {
     const response = await fetch("/api/picks/current", { cache: "no-store" });
@@ -34,6 +59,7 @@ async function pollPicks(scrollOnFinish = false) {
       return;
     }
     if (state === "done") {
+      await refreshReadyPicks();
       const result = document.getElementById("picks-summary");
       result.textContent = summary;
       document.getElementById("picks-result").hidden = false;
@@ -41,37 +67,43 @@ async function pollPicks(scrollOnFinish = false) {
       if (scrollOnFinish) result.scrollIntoView({ block: "start" });
     }
     if (state === "failed") message.textContent = error;
-    picksButton.disabled = false;
+    disablePicksButtons(false);
   } catch {
     message.textContent = "Picks import status is unavailable. Reconnecting…";
     setTimeout(() => pollPicks(scrollOnFinish), 2000);
   }
 }
 if (picksButton) {
-  picksButton.disabled = true;
+  disablePicksButtons(true);
   pollPicks();
 }
-document.addEventListener("submit", async (event) => {
-  if (event.target.id !== "picks-import") return;
-  event.preventDefault();
-  const file = document.getElementById("picks-file").files[0];
-  if (!file) return;
+async function submitPicks({ file, sha256 }) {
+  if (picksButton.disabled) return;
   const note = document.getElementById("picks-note").value;
-  picksButton.disabled = true;
+  disablePicksButtons(true);
   document.getElementById("picks-result").hidden = true;
   message.textContent = "Importing picks…";
   let started = false;
   try {
-    const picks = JSON.parse(await file.text());
-    started = await post("/api/picks", { picks, note });
+    const data = file ? { picks: JSON.parse(await file.text()), note } : { ready: true, sha256, note };
+    started = await post("/api/picks", data);
     if (started) setTimeout(() => pollPicks(true), 2000);
   } catch {
     message.textContent = "Choose a picks file containing valid JSON.";
   } finally {
-    if (!started) picksButton.disabled = false;
+    if (!started) disablePicksButtons(false);
   }
+}
+
+document.addEventListener("submit", (event) => {
+  if (event.target.id !== "picks-import") return;
+  event.preventDefault();
+  const file = document.getElementById("picks-file").files[0];
+  if (file) submitPicks({ file });
 });
 document.addEventListener("click", (event) => {
+  const ready = event.target.closest("#picks-ready-import");
+  if (ready) { submitPicks({ sha256: ready.dataset.sha256 }); return; }
   const button = event.target.closest("button[data-action]");
   if (!button) return;
   const action = button.dataset.action;

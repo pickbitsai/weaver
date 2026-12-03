@@ -29,7 +29,7 @@ import { runBook } from "../engine/run.mjs";
 import { savedAnswerNote } from "../engine/packets.mjs";
 import { withHost } from "../engine/host.mjs";
 import { writeReport } from "../engine/report.mjs";
-import { importPicks, picksSummary } from "../engine/picks.mjs";
+import { importPicksFile, picksSummary } from "../engine/picks.mjs";
 
 const argv = process.argv.slice(2);
 const command = argv.shift() || "help";
@@ -373,12 +373,13 @@ try {
   } else if (command === "picks") {
     const file = positional(1);
     const dryRun = picksAction === "check";
-    if ((!dryRun && picksAction !== "import") || !file) throw new Error("usage: weaver picks check|import <file> [--json] [--root directory] (import also accepts --note text)");
+    const ready = argv.includes("--ready");
+    if (!file || (!dryRun && (picksAction !== "import" || ready))) throw new Error("usage: weaver picks check <file> [--ready] [--json] [--root directory]\n       weaver picks import <file> [--note text] [--json] [--root directory]");
     if (!dryRun && refuseIfDoctorBlocks(root, command)) process.exitCode = 1;
     else {
       const { project } = projectContext();
-      const result = importPicks(root, project, readFileSync(file, "utf8"), {
-        note: option("--note", ""), dryRun,
+      const result = importPicksFile(root, project, file, {
+        note: option("--note", ""), dryRun, ready,
         onProgress: ({ chapter, index, total }) => {
           if (chapter !== undefined) process.stderr.write(`Checking chapter ${chapter} (${index} of ${total})…\n`);
         }
@@ -588,7 +589,7 @@ Usage:
   weaver repair --chapter N [--run] [--note text]
   weaver proposals [--json]
   weaver proposal accept|reject --chapter N [--edits 1,3] [--note text]
-  weaver picks check <file> [--json] [--root directory]
+  weaver picks check <file> [--ready] [--json] [--root directory]
   weaver picks import <file> [--note text] [--json] [--root directory]
   weaver run --book [--through-chapter N] [--run] [--json]
   weaver findings [--chapter N] [--all] [--to-fix] [--json] [--root directory]
@@ -633,7 +634,7 @@ Usage:
   weaver repair --chapter N [--run] [--note text]
   weaver proposals [--json]
   weaver proposal accept|reject --chapter N [--edits 1,3] [--note text]
-  weaver picks check <file> [--json] [--root directory]
+  weaver picks check <file> [--ready] [--json] [--root directory]
   weaver picks import <file> [--note text] [--json] [--root directory]
   weaver run --book [--through-chapter N] [--run] [--json]
   weaver findings [--chapter N] [--all] [--to-fix] [--json] [--root directory]

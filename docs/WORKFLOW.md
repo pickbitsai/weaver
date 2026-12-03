@@ -67,8 +67,10 @@ made in another writing or review tool. It pairs Weaver finding IDs (from
 
 Run `weaver picks check ./my-picks.json --root ./my-book` to preview the rulings,
 ready and dropped edits, and remaining approval blockers without saving anything.
-Assistants can run this check and add `--json` for structured output. The author
-imports the picks when ready.
+Your AI can add `--ready` to keep a checked copy for you. On the author page,
+open **Import picks**, check the file name, and click **Import these picks**.
+You can also choose a different file. The check leaves your rulings, proposals,
+and manuscript as they are. Add `--json` to get the result as JSON.
 
 ```bash
 weaver picks import ./my-picks.json --note "Reviewed the options" --root ./my-book

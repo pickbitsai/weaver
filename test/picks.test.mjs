@@ -2,6 +2,7 @@
 // Copyright 2026 Mark Pickering and PICKBITS LLC. Part of PickBits Weaver.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -221,7 +222,7 @@ test("all fix, intended and allow rulings enter one Git commit", (t) => {
   assert.deepEqual(result.rulings.saved, { fix: 1, intended: 1, allow: 1 });
   assert.equal(Number(git(root, "rev-list", "--count", "HEAD")), count + 1);
   assert.equal(git(root, "log", "-1", "--format=%s"), "Rulings from picks: 3 (fix 1, intended 1, allow 1)");
-  assert.match(git(root, "log", "-1", "--format=%B"), /Approved-with: PickBits Weaver 0\.3\.9/u);
+  assert.match(git(root, "log", "-1", "--format=%B"), /Approved-with: PickBits Weaver 0\.3\.10/u);
   assert.equal(git(root, "show", "--format=", "--name-only", "HEAD"), "continuity/rulings.json");
 });
 
@@ -300,6 +301,7 @@ test("the CLI previews picks under an AI host and reserves import for the author
   assert.equal(plain.status, 0, plain.stderr || plain.stdout);
   assert.match(plain.stdout, /^Preview only: nothing was saved\.\nRulings an import would save:/u);
   assert.match(plain.stdout, /To import, the author runs weaver picks import <file> or uses Import picks on the studio page\.\n$/u);
+  assert.equal(existsSync(join(root, ".weaver", "picks", "ready.json")), false);
   const args = ["picks", "import", file, "--json"];
   const refused = cli(root, args, aiEnv);
   assert.equal(refused.status, 1);
@@ -309,6 +311,65 @@ test("the CLI previews picks under an AI host and reserves import for the author
   assert.equal(accepted.status, 0, accepted.stderr || accepted.stdout);
   assert.equal(accepted.stderr, "Checking chapter 1 (1 of 1)…\n");
   assert.equal(JSON.parse(accepted.stdout).chapters[0].ready, 2);
+});
+
+test("picks check --ready saves the exact checked file and leaves the book and Git unchanged", (t) => {
+  const context = makeBook(t);
+  const { root, paths, bytes } = context;
+  const [finding] = findings(context);
+  const picks = picksFile(context, [
+    { ...fix(finding, first), finding_ids: [finding.id, "closed"] },
+    fix(finding, first, first.replace("murky", "bright"), "Another option"),
+    fix(finding, "A passage from an earlier draft."),
+    { decision: "allow", finding_ids: ["closed"] },
+    fix(finding, first, first)
+  ], { review_title: "Rill’s choices" });
+  const file = join(root, "My choices.json");
+  const source = Buffer.from(JSON.stringify(picks, null, 2).replaceAll("\n", "\r\n") + "\r\n");
+  writeFileSync(file, source);
+  const head = git(root, "rev-parse", "HEAD");
+  const status = git(root, "status", "--porcelain", "--untracked-files=all");
+  const args = ["picks", "check", file, "--ready"];
+  const ai = { ...authorEnv(), CODEX_THREAD_ID: "synthetic" };
+  const plain = cli(root, args, ai);
+  assert.equal(plain.status, 0, plain.stderr || plain.stdout);
+  assert.ok(plain.stdout.endsWith("Ready to import: on the author page, open Import picks and click Import these picks.\n"));
+  const checked = cli(root, [...args, "--json"], ai);
+  assert.equal(checked.status, 0, checked.stderr || checked.stdout);
+  const { ready, dry_run } = JSON.parse(checked.stdout);
+  assert.equal(dry_run, true);
+  const record = JSON.parse(readFileSync(join(root, ".weaver", "picks", "ready.json"), "utf8"));
+  assert.equal(record.schema, "https://pickbits.ai/schemas/weaver/picks-ready-1.json");
+  assert.equal(record.generator, "PickBits Weaver 0.3.10");
+  assert.equal(record.checked_at, new Date(record.checked_at).toISOString());
+  assert.equal(record.file_name, "My choices.json");
+  assert.equal(record.sha256, createHash("sha256").update(source).digest("hex"));
+  assert.deepEqual(ready, { file_name: record.file_name, sha256: record.sha256, checked_at: record.checked_at });
+  assert.deepEqual(record.picks, picks);
+  assert.deepEqual(record.summary, { chapters_checked: 1, picks_ready: 1, picks_refused: 3, chapters_still_blocking: 1 });
+  assert.deepEqual(paths.map((path) => readFileSync(path, "utf8")), bytes);
+  assert.equal(readProposal(root, 1), null);
+  assert.equal(git(root, "rev-parse", "HEAD"), head);
+  assert.equal(git(root, "status", "--porcelain", "--untracked-files=all"), status);
+});
+
+test("invalid picks never create or replace a ready file", (t) => {
+  const { root } = makeBook(t);
+  const file = join(root, "choices.json");
+  const dir = join(root, ".weaver", "picks");
+  writeFileSync(file, "{");
+  const args = ["picks", "check", file, "--ready"];
+  assert.notEqual(cli(root, args).status, 0);
+  assert.equal(existsSync(dir), false);
+  mkdirSync(dir, { recursive: true });
+  const record = join(dir, "ready.json");
+  const before = Buffer.from('{"previous":"keep these bytes"}\r\n');
+  writeFileSync(record, before);
+  for (const invalid of ["{", JSON.stringify({ picks: [] })]) {
+    writeFileSync(file, invalid);
+    assert.notEqual(cli(root, args).status, 0);
+    assert.deepEqual(readFileSync(record), before);
+  }
 });
 
 test("CLI picks check writes chapter progress to stderr and preserves JSON stdout", (t) => {
