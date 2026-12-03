@@ -1074,7 +1074,7 @@ test("backup address forms distinguish SSH paths and refuse embedded sign-in mat
   for (const address of ["nas:/srv/git/book.git", "backups:book.git", "my_nas:/srv/book.git", "git@github.com:owner/repo.git"]) assert.equal(validateBackupRemote(address), address);
   assert.throws(() => validateBackupRemote("x-access-token:ghp_SECRET@github.com:owner/repo.git"), /password or access token/u);
   for (const address of ["https://github.com/owner/repo.git?access_token=x", "ssh://git@example.invalid/x.git#frag"]) assert.throws(() => validateBackupRemote(address), /after \? or #/u);
-  assert.throws(() => validateBackupRemote("https://mike@bitbucket.org/acme/book.git"), (error) => {
+  assert.throws(() => validateBackupRemote("https://someone@bitbucket.org/acme/book.git"), (error) => {
     assert.match(error.message, /part before @/u);
     assert.match(error.message, /password or access token/u);
     return true;
